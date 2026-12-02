@@ -156,6 +156,7 @@ const ws = new VelaWorkspace('#chart', {
   volume: false, // 不用 Vela 疊在主圖的成交量，改用副圖的「成交量＋均量」
   persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,
+  formatters: { price: (v, ctx) => formatPrice(v, ctx) },
   providers: { local: () => provider },
   drawings: { clearOnSymbolChange: true }, // 畫線依代號分開
   upColor: '#089981', // 綠漲
@@ -168,6 +169,49 @@ const ws = new VelaWorkspace('#chart', {
 window.ws = ws; // 方便在 DevTools 除錯
 
 const chart = () => ws.chart;
+
+// ---------------------------------------------------------------- 外觀：盡量貼近 TradingView
+const LOOK = {
+  layout: {
+    background: '#131722',
+    textColor: '#b2b5be',
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, "Noto Sans TC", "Microsoft JhengHei", sans-serif',
+    fontSize: 12,
+  },
+  grid: { vertLines: { visible: true, color: '#1c202b' }, horzLines: { visible: true, color: '#1c202b' } },
+  priceScale: { borderColor: '#2a2e39' },
+  panes: { separatorColor: '#2a2e39' },
+};
+
+function applyLook() {
+  try { chart().renderer.applyConfig(LOOK); } catch (e) { console.warn('套用外觀失敗', e); }
+  try { ws.active.setWatermarkVisible(false); } catch {} // 拿掉畫面中間的大浮水印（左下 Vela 標記依授權保留）
+}
+
+// 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
+const VIEW_BARS = { D: 150, W: 150, M: 120 };
+const TF_MS = { D: 86_400_000, W: 7 * 86_400_000, M: 30.44 * 86_400_000 };
+function frameView() {
+  const tf = String(chart().market?.timeframe ?? '1D').replace(/^1/, '');
+  const key = tf === 'W' ? 'W' : tf === 'M' ? 'M' : 'D';
+  const r = chart().getVisibleRange();
+  if (!r) return;
+  const span = VIEW_BARS[key] * TF_MS[key];
+  // 右邊留一點空白（約 8 根），跟 TradingView 一樣
+  chart().setVisibleRange({ from: r.to - span, to: r.to + 8 * TF_MS[key] });
+}
+
+// 價格格式：加千分位；台股依股價決定小數位（跟升降單位一致：2330 顯示 2,310 而不是 2310.00）
+function twDecimals(v) {
+  const a = Math.abs(v);
+  return a >= 500 ? 0 : a >= 50 ? 1 : 2;
+}
+function formatPrice(v, ctx) {
+  if (!Number.isFinite(v) || ctx.mode !== 'price') return ctx.fallback();
+  const sym = byTicker.get(tickerOf(ws?.chart?.market?.symbol));
+  const d = sym?.market === 'tw' ? twDecimals(v) : ctx.decimals;
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
 const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); } };
 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
@@ -241,6 +285,7 @@ function applyWorkspace(state) {
   applying++;
   try {
     ws.applyState(state);
+    applyLook(); // 舊存檔裡的外觀設定不算數，一律用 LOOK
   } catch (e) {
     console.warn('套用設定失敗', e);
   } finally {
@@ -253,6 +298,8 @@ function addDefaultIndicators() {
   chart().addNativeIndicator('my.volume');
   chart().addNativeIndicator('rsi');
   chart().addNativeIndicator('macd');
+  // 主圖佔大部分高度（副圖各佔 1 份），之後可以拖曳分隔線調整
+  setTimeout(() => { try { chart().panes.setHeightWeight('price', 6); } catch {} }, 500);
 }
 
 // ---------------------------------------------------------------- 匯出 / 匯入 / 登入
@@ -314,6 +361,7 @@ async function account() {
 ws.chart.ready().then(async () => {
   chart().renderer.set('zoomAnchor', 'cursor'); // 滾輪以滑鼠位置為中心縮放
   chart().renderer.set('countdown', false); // 收盤後日線資料，不需要 K 棒倒數
+  applyLook();
   try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F' }); } catch {}
 
   if (settings.workspace) applyWorkspace(settings.workspace);
@@ -325,6 +373,7 @@ ws.chart.ready().then(async () => {
     chart().on(ev, onDrawingChange);
   }
   chart().on('market:changed', ({ symbol }) => {
+    setTimeout(frameView, 0);
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
   });
@@ -334,6 +383,7 @@ ws.chart.ready().then(async () => {
     persistSettings();
   });
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
+  frameView();
 
   store.onStatus((s) => {
     if (s.error) toast(s.error, 'error');
