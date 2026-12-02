@@ -1,0 +1,154 @@
+// 自訂指標（Vela 的 native indicator 外掛介面）
+//
+// - my.ma：主圖均線，四條（預設 20 / 60 / 120 / 240），每條可個別開關、改週期與顏色
+// - my.volume：獨立副圖的成交量柱＋成交量均線（預設 20）
+//
+// Vela 內建的成交量是疊在主圖底部、沒有均量線，所以自己做一個放在副圖。
+// RSI、MACD 直接用 Vela 內建的 'rsi'、'macd'。
+
+import { registerNativeIndicator } from '@luxalgo/vela/plugin';
+
+export const UP = '#089981';
+export const DOWN = '#f23645';
+
+function sma(values, len) {
+  const out = new Array(values.length).fill(null);
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    sum += Number.isFinite(v) ? v : 0;
+    n++;
+    if (i >= len) {
+      const old = values[i - len];
+      sum -= Number.isFinite(old) ? old : 0;
+      n--;
+    }
+    if (n === len) out[i] = sum / len;
+  }
+  return out;
+}
+
+const points = (bars, values, colors) =>
+  bars.map((b, i) => {
+    const v = values[i];
+    const p = { time: b.time, value: v != null && Number.isFinite(v) ? v : null };
+    if (colors) p.color = colors[i];
+    return p;
+  });
+
+const int = (key, title, defval, group = '設定') => ({ key, title, type: 'int', defval, min: 1, max: 5000, step: 1, group });
+const bool = (key, title, defval, group = '設定') => ({ key, title, type: 'bool', defval, group });
+const color = (key, title, defval) => ({ key, title, type: 'color', defval, group: '樣式' });
+
+/** 共用的生命週期：start / onBars / setInputs 都重算一次 */
+function makeIndicator(compute) {
+  return () => {
+    let ctx = null;
+    let inputs = {};
+    let paused = false;
+    const run = () => {
+      if (ctx && !paused) ctx.emit(compute(ctx.bars(), inputs, ctx.id));
+    };
+    return {
+      start(c, i) { ctx = c; inputs = i; paused = false; run(); },
+      onBars: run,
+      onViewport() {},
+      setInputs(i) { inputs = i; run(); },
+      suspend() { paused = true; },
+      resume() { paused = false; run(); },
+      stop() { ctx = null; },
+    };
+  };
+}
+
+// ---------------------------------------------------------------- 均線
+export const MA_DEFAULTS = [
+  { len: 20, color: '#f5c518', name: '月線' },
+  { len: 60, color: '#2ec4b6', name: '季線' },
+  { len: 120, color: '#c77dff', name: '半年線' },
+  { len: 240, color: '#ff6b6b', name: '年線' },
+];
+
+const maSchema = MA_DEFAULTS.flatMap((d, i) => [
+  bool(`show${i + 1}`, `顯示 MA${i + 1}（${d.name}）`, true),
+  int(`len${i + 1}`, `MA${i + 1} 週期`, d.len),
+  color(`color${i + 1}`, `MA${i + 1} 顏色`, d.color),
+]);
+
+registerNativeIndicator({
+  type: 'my.ma',
+  title: '均線 MA（20 / 60 / 120 / 240）',
+  shortTitle: 'MA',
+  paneHint: 'price',
+  overlay: true,
+  waitsForHistory: true,
+  inputsSchema: () => maSchema,
+  defaultInputs: () => Object.fromEntries(maSchema.map((s) => [s.key, s.defval])),
+  create: makeIndicator((bars, inp, id) => {
+    const closes = bars.map((b) => b.close);
+    const series = [];
+    MA_DEFAULTS.forEach((d, i) => {
+      const n = i + 1;
+      if (inp[`show${n}`] === false) return;
+      const len = Number(inp[`len${n}`]) || d.len;
+      series.push({
+        id: `${id}-ma${n}`,
+        title: `MA${len}`,
+        paneId: '',
+        kind: 'line',
+        points: points(bars, sma(closes, len)),
+        style: { color: inp[`color${n}`] || d.color, width: 1, lineStyle: 'solid' },
+      });
+    });
+    return { series };
+  }),
+});
+
+// ---------------------------------------------------------------- 成交量＋均量
+const volSchema = [
+  int('maLength', '均量週期', 20),
+  bool('showMa', '顯示均量線', true),
+  color('upColor', '上漲', UP),
+  color('downColor', '下跌', DOWN),
+  color('maColor', '均量線', '#2962ff'),
+];
+
+registerNativeIndicator({
+  type: 'my.volume',
+  title: '成交量＋均量',
+  shortTitle: '成交量',
+  paneHint: 'new',
+  overlay: false,
+  inputsSchema: () => volSchema,
+  defaultInputs: () => Object.fromEntries(volSchema.map((s) => [s.key, s.defval])),
+  create: makeIndicator((bars, inp, id) => {
+    const vols = bars.map((b) => (Number.isFinite(b.volume) ? b.volume : null));
+    const up = inp.upColor || UP;
+    const down = inp.downColor || DOWN;
+    // 跟 TradingView 一樣：收盤 >= 開盤為上漲色
+    const colors = bars.map((b) => (b.close >= b.open ? up : down) + '99');
+    const series = [
+      {
+        id: `${id}-vol`,
+        title: '成交量',
+        paneId: '',
+        kind: 'columns',
+        points: points(bars, vols, colors),
+        style: { color: up, width: 1, lineStyle: 'solid', base: 0 },
+      },
+    ];
+    if (inp.showMa !== false) {
+      const len = Number(inp.maLength) || 20;
+      series.push({
+        id: `${id}-volma`,
+        title: `均量 ${len}`,
+        paneId: '',
+        kind: 'line',
+        points: points(bars, sma(vols, len)),
+        style: { color: inp.maColor || '#2962ff', width: 1, lineStyle: 'solid' },
+      });
+    }
+    return { series };
+  }),
+});
