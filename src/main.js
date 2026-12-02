@@ -50,7 +50,8 @@ ws.keymap.register({
 });
 
 // ---- 第 1 項：滾輪縮放中心（renderer feature `zoomAnchor`: 'right' | 'cursor'）----
-let zoomAnchor = localStorage.getItem('my-chart.spike.zoomAnchor') || 'cursor';
+let zoomAnchor = 'cursor';
+try { zoomAnchor = localStorage.getItem('my-chart.spike.zoomAnchor') || 'cursor'; } catch {}
 function applyZoomAnchor() {
   chart().renderer.set('zoomAnchor', zoomAnchor);
   $('btn-zoom').textContent = `縮放中心：${zoomAnchor === 'cursor' ? '滑鼠位置' : '最右側'}`;
