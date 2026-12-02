@@ -81,7 +81,7 @@ export class LocalJsonProvider {
       ticker,
       description: s?.name ?? ticker,
       timezone: s?.timezone ?? 'Etc/UTC',
-      session: s?.session ?? '24x7',
+      ...(s?.session ? { session: s.session } : {}), // 股票不給交易時段，日線用不到盤中時段
       timeframes: { finest: '1D', default: '1D', list: ['1D', 'W', '1M'] },
     };
   }
@@ -95,7 +95,11 @@ export class LocalJsonProvider {
           if (!r.ok) throw new Error(`讀取 ${file}.json 失敗：HTTP ${r.status}`);
           return r.json();
         })
-        .then((doc) => doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
+        .then((doc) => {
+          // 台股成交量顯示成「張」（股數 ÷ 1000），其他市場維持原單位
+          const div = s?.volumeDivisor ?? 1;
+          return doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v / div }));
+        });
       this.cache.set(ticker, p);
       p.catch(() => this.cache.delete(ticker));
     }

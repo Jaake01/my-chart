@@ -2,7 +2,9 @@
 
 自用的類 TradingView 看盤網頁（K 線、畫線、註解），圖表底層用 [Vela™](https://velacharts.dev)（LuxAlgo，Apache-2.0）。
 
-規格見 [SPEC.md](SPEC.md)。目前進度：**階段二（資料管線）**。階段一試做的檢查表見 [SPIKE.md](SPIKE.md)。
+規格見 [SPEC.md](SPEC.md)。目前進度：**階段三（正式網頁第一版）**。階段一試做的檢查表見 [SPIKE.md](SPIKE.md)。
+
+網址：https://jaake01.github.io/my-chart/
 
 ## 本機啟動
 
@@ -17,12 +19,29 @@ npm run dev
 
 手機測試：手機跟電腦連同一個 Wi-Fi，用手機瀏覽器開 `http://<電腦的區網 IP>:5173`（啟動時終端機會列出 Network 網址）。
 
-## 試做頁的功能
+## 功能
 
-- 上方「試做面板」：切換滾輪縮放中心、一鍵隱藏全部畫線、手動存檔／讀檔、清除畫線。
-- 畫線變動 1 秒後會自動存到瀏覽器的 localStorage，重新整理頁面會自動還原。
-- 網址加 `?noagg`：實驗模式，provider 不合併週／月 K（用來確認 Vela 自己不會合併）。
-- 按 `?` 可看全部快捷鍵；Alt+F 是自己加的斐波那契回撤快捷鍵。
+- **上方工具列**：代號、日／週／月（1D / 1W / 1M）、對數刻度、磁吸（關 → 弱 → 強）、指標選單、復原／重做；右邊是隱藏全部畫線、匯出／匯入 JSON、側邊面板、截圖、全螢幕、Google 登入。
+- **左側**：Vela 的畫線工具列。快捷鍵 Alt+T 趨勢線、Alt+H 水平線、Alt+V 垂直線、Alt+F 斐波那契；按 `?` 看全部快捷鍵。
+- **右側**：自選清單（代號、中文名、最新收盤、漲跌%），點一下切換，下方可新增、滑過去按 ✕ 刪除。手機版在右下「⋯」選單裡。
+- **副圖**：成交量＋20 日均量、RSI(14)、MACD(12,26,9)。拖曳分隔線調高度、雙擊副圖最大化、副圖標題的按鈕可以收合。
+- **主圖均線**：指標選單搜尋「均線 MA」，一次加入 20 / 60 / 120 / 240 四條，每條可以在設定裡開關、改週期和顏色。
+- 台股成交量顯示成「張」；時間用台灣時區；綠漲紅跌。
+- **畫線依代號分開存**，日／週／月看到同一組畫線（用時間＋價格定位）。
+- **儲存**：畫線、指標設定、自選清單、最後開啟的代號與週期，都先存在這台瀏覽器（localStorage），登入 Google 後自動同步到 Firestore（停止操作 1 秒後寫入）。沒登入或沒網路時只存在本機，恢復後再補傳；兩邊衝突時以 `updated_at` 比較新的為準。
+- **匯出／匯入 JSON**：所有代號的畫線＋設定，當作手動備份。
+
+## Firebase 設定（第一次）
+
+1. 到 https://console.firebase.google.com/ → 新增專案（**新開一個**，不要跟 investment-dashboard 共用）。Google Analytics 可以不開。
+2. 專案首頁 → 新增應用程式 → 網頁（`</>`）→ 取個名字 → 註冊，會看到一段 `firebaseConfig = { apiKey: ..., authDomain: ..., projectId: ..., ... }`。
+3. 把這段貼到 `src/firebase-config.js`，取代 `export const firebaseConfig = null;`（這組值本來就是公開的，可以 commit）。
+4. 左側 Build → **Authentication** → 開始使用 → 登入方式選 **Google** → 啟用 → 儲存。
+5. Authentication → 設定 → **已授權網域** → 新增 `jaake01.github.io`（`localhost` 預設已有）。
+6. 左側 Build → **Firestore Database** → 建立資料庫 → 地區選 `asia-east1`（台灣）→ 以「正式版模式」開始。
+7. Firestore → **規則** 分頁 → 貼上 repo 裡 `firestore.rules` 的內容 → 發布。
+
+資料結構：`users/{uid}/drawings/{代號}`、`users/{uid}/settings/main`，內容是 JSON 字串（Firestore 不接受陣列裡的陣列）。
 
 ## 資料
 
@@ -44,13 +63,15 @@ npm run dev
    python scripts/update_data.py AAPL
    ```
 
-3. commit `symbols.json` 和新的 `data/*.json`，push 到 `main`。
+3. commit `symbols.json` 和新的 `data/*.json`，push 到 `main`。新代號會自動出現在自選清單的「新增」選單裡。
 
 ### 在本機更新資料
 
 ```bash
 python scripts/update_data.py
 ```
+
+另外會產生 `data/_summary.json`（每檔最後兩根收盤，給自選清單用）。
 
 只抓每檔最後 5 根之後的資料（並重抓最後 5 根蓋掉舊的）。`--full` 從頭重抓，`--dry-run` 只抓不寫檔。任何一檔失敗，exit code 不是 0，失敗的檔案保留舊資料。
 

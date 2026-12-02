@@ -1,57 +1,176 @@
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
-import { registerLocale } from '@luxalgo/vela/plugin';
+import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
-import { LocalJsonProvider } from './localProvider.js';
+import './indicators.js';
 import symbolList from '../symbols.json';
+import { LocalJsonProvider } from './localProvider.js';
+import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
+import * as store from './store.js';
 
 registerLocale(zhHant);
 
-// 網址加 ?noagg 可實驗「只給日 K 資料」時 Vela 切週 K / 月 K 的行為
-const params = new URLSearchParams(location.search);
-const AGGREGATE = !params.has('noagg');
-
+// ---------------------------------------------------------------- 代號
 // 代號清單跟 Python 抓資料腳本共用 symbols.json
 const MARKET = {
   crypto: { type: 'crypto', timezone: 'Etc/UTC', session: '24x7' },
-  tw: { type: 'stock', timezone: 'Asia/Taipei', session: '0900-1330' },
-  us: { type: 'stock', timezone: 'America/New_York', session: '0930-1600' },
-  index: { type: 'index', timezone: 'America/New_York', session: '0930-1600' },
+  tw: { type: 'stock', timezone: 'Asia/Taipei', volumeDivisor: 1000 }, // 台股成交量顯示成「張」
+  us: { type: 'stock', timezone: 'America/New_York' },
+  index: { type: 'index', timezone: 'America/New_York' },
 };
 const SYMBOLS = symbolList.map((s) => ({
   ticker: s.symbol.split(':').pop(),
   symbol: s.symbol,
   name: s.name_zh,
+  market: s.market,
   ...(MARKET[s.market] ?? MARKET.us),
 }));
+const byTicker = new Map(SYMBOLS.map((s) => [s.ticker, s]));
+const tickerOf = (sym) => String(sym ?? '').split(':').pop();
+const symbolOf = (vsym) => byTicker.get(tickerOf(vsym))?.symbol ?? null;
 
-const provider = new LocalJsonProvider(SYMBOLS, { aggregate: AGGREGATE });
-const DRAW_KEY = 'my-chart.spike.drawings.BTCUSDT';
+// ---------------------------------------------------------------- 使用者設定
+// { watchlist: string[], workspace: <ws.getState() 去掉畫線> }
+let settings = { watchlist: SYMBOLS.map((s) => s.symbol), workspace: null, ...(store.loadSettingsLocal() ?? {}) };
+delete settings.updated_at;
+let applying = 0; // 套用設定中，不要回頭存檔
+
+function persistSettings() {
+  if (applying) return;
+  store.saveSettings({ watchlist: settings.watchlist, workspace: settings.workspace });
+}
+
+function stripState(state) {
+  if (!state) return state;
+  return { ...state, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
+}
+
+// ---------------------------------------------------------------- 外掛：自選清單
+registerWatchlist({
+  symbols: SYMBOLS,
+  getList: () => settings.watchlist,
+  setList: (list) => { settings.watchlist = list; persistSettings(); },
+  loadSummary: () => fetch('./data/_summary.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})),
+});
+
+// ---------------------------------------------------------------- 外掛：上方工具列按鈕
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+registerIcon('mc-log', svg('<path d="M4 20V4M4 20h16"/><path d="M6 17c4-1 6-4 8-9 1-2 2-3 5-4"/>'));
+registerIcon('mc-magnet', svg('<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4"/><path d="M10 4v8a2 2 0 0 0 4 0V4"/>'));
+registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
+registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
+registerIcon('mc-import', svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'));
+registerIcon('mc-user', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'));
+
+const TF_FAVS = ['1D', 'W', '1M'];
+const SNAP_NEXT = { off: 'weak', weak: 'strong', strong: 'off' };
+const SNAP_NAME = { off: '關閉', weak: '弱', strong: '強' };
+
+registerWidgetAction({
+  id: 'mc.log',
+  target: 'topbar',
+  label: '對數刻度（Alt+L）',
+  icon: 'mc-log',
+  iconOnly: true,
+  align: 'left',
+  mobile: 'menu',
+  active: (ctx) => !!ctx.chart.renderer.get('logScale'),
+  run: (ctx) => {
+    const next = !ctx.chart.renderer.get('logScale');
+    if (next && ctx.chart.renderer.get('scaleMode') !== 'price') ctx.chart.renderer.set('scaleMode', 'price');
+    ctx.chart.renderer.set('logScale', next);
+  },
+});
+registerWidgetAction({
+  id: 'mc.magnet',
+  target: 'topbar',
+  label: '磁吸：關 → 弱 → 強（按住 Ctrl 暫時強磁吸）',
+  icon: 'mc-magnet',
+  iconOnly: true,
+  align: 'left',
+  mobile: 'menu',
+  active: (ctx) => ctx.chart.drawings.getSnapMode() !== 'off',
+  run: (ctx) => {
+    const next = SNAP_NEXT[ctx.chart.drawings.getSnapMode()] ?? 'weak';
+    ctx.chart.drawings.setSnapMode(next);
+    ctx.toast(`磁吸：${SNAP_NAME[next]}`);
+  },
+});
+registerWidgetAction({
+  id: 'mc.hide',
+  target: 'topbar',
+  label: '隱藏／顯示全部畫線',
+  icon: 'mc-eye',
+  iconOnly: true,
+  active: () => !!hiddenByToggle,
+  run: () => setAllHidden(!hiddenByToggle),
+});
+registerWidgetAction({
+  id: 'mc.export',
+  target: 'topbar',
+  label: '匯出 JSON 備份（所有代號的畫線＋設定）',
+  icon: 'mc-export',
+  iconOnly: true,
+  run: () => exportJson(),
+});
+registerWidgetAction({
+  id: 'mc.import',
+  target: 'topbar',
+  label: '匯入 JSON 備份',
+  icon: 'mc-import',
+  iconOnly: true,
+  run: () => importJson(),
+});
+registerWidgetAction({
+  id: 'mc.account',
+  target: 'topbar',
+  label: '登入／登出 Google（同步畫線與設定）',
+  icon: 'mc-user',
+  iconOnly: true,
+  active: () => !!store.status.user,
+  run: () => account(),
+});
+
+// 桌面版一開啟就打開自選清單（手機版面板會蓋住圖，所以不自動開）
+registerWidgetAttachment({
+  id: 'mc.boot',
+  mount: (ctx) => {
+    if (window.innerWidth >= 900) setTimeout(() => ctx.togglePanel(WATCHLIST_PANEL, true), 0);
+    return () => {};
+  },
+});
+
+// ---------------------------------------------------------------- 圖表
+const startTicker = tickerOf(settings.workspace?.charts?.[0]?.symbol) || tickerOf(settings.watchlist[0]) || SYMBOLS[0].ticker;
+const provider = new LocalJsonProvider(SYMBOLS);
 
 const ws = new VelaWorkspace('#chart', {
   layout: false,
-  symbol: 'BTCUSDT',
+  symbol: byTicker.has(startTicker) ? startTicker : SYMBOLS[0].ticker,
   timeframe: '1D',
-  bars: 10000, // 預設只載入 500 根、往左捲也不會自動補載，所以一次要夠深（日 K 2017 至今約 3,400 根）
   timeframes: ['1D', 'W', '1M'],
+  bars: 10000, // 預設只載入 500 根，往左捲也不會補，所以一次載入全部
   theme: 'dark',
   locale: 'zh-Hant',
   timezone: 'Asia/Taipei',
   live: false,
-  persist: false, // 階段一：畫線存取由我們自己用 toJSON / fromJSON 處理（第 9 項）
+  volume: false, // 不用 Vela 疊在主圖的成交量，改用副圖的「成交量＋均量」
+  persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,
   providers: { local: () => provider },
-  // 綠漲紅跌（Vela 預設就是 #089981 綠 / #f23645 紅）
-  upColor: '#089981',
-  downColor: '#f23645',
+  drawings: { clearOnSymbolChange: true }, // 畫線依代號分開
+  upColor: '#089981', // 綠漲
+  downColor: '#f23645', // 紅跌
+  topbar: {
+    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'undo-redo'],
+    right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.account'],
+  },
 });
-window.ws = ws; // 方便在 DevTools 主控台實驗
-window.provider = provider;
+window.ws = ws; // 方便在 DevTools 除錯
 
-const $ = (id) => document.getElementById(id);
-const status = (msg) => { $('status').textContent = msg; };
 const chart = () => ws.chart;
+const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); } };
 
-// ---- 第 5 項：Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）----
+// Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
 ws.keymap.register({
   id: 'drawings.fib',
   keys: 'alt+f',
@@ -60,80 +179,176 @@ ws.keymap.register({
   run: () => chart().drawings.setTool('fibretracement'),
 });
 
-// ---- 第 1 項：滾輪縮放中心（renderer feature `zoomAnchor`: 'right' | 'cursor'）----
-let zoomAnchor = 'cursor';
-try { zoomAnchor = localStorage.getItem('my-chart.spike.zoomAnchor') || 'cursor'; } catch {}
-function applyZoomAnchor() {
-  chart().renderer.set('zoomAnchor', zoomAnchor);
-  $('btn-zoom').textContent = `縮放中心：${zoomAnchor === 'cursor' ? '滑鼠位置' : '最右側'}`;
-  $('btn-zoom').classList.toggle('on', zoomAnchor === 'cursor');
-}
-$('btn-zoom').onclick = () => {
-  zoomAnchor = zoomAnchor === 'cursor' ? 'right' : 'cursor';
-  try { localStorage.setItem('my-chart.spike.zoomAnchor', zoomAnchor); } catch {}
-  applyZoomAnchor();
-};
+// ---------------------------------------------------------------- 畫線：依代號存取
+let drawingsSymbol = null; // 目前畫面上的畫線屬於哪個代號
+let loadingDrawings = 0;
+let hiddenByToggle = null; // 一鍵隱藏時記下被藏的 id
 
-// ---- 第 10 項：一鍵隱藏全部畫線（Vela 沒有全域開關，只有 drawings.show(id, visible)）----
-// 隱藏時記下「被我們藏起來的」id，顯示時只還原那些，避免動到使用者本來就個別隱藏的線。
-let hiddenByToggle = null; // Set<string> | null
 function setAllHidden(hide) {
   const d = chart().drawings;
   if (hide) {
     hiddenByToggle = new Set(d.all().filter((x) => x.visible !== false).map((x) => x.id));
+    loadingDrawings++;
     for (const id of hiddenByToggle) d.show(id, false);
+    loadingDrawings--;
+    toast('已隱藏全部畫線');
   } else if (hiddenByToggle) {
+    loadingDrawings++;
     for (const id of hiddenByToggle) d.show(id, true);
+    loadingDrawings--;
     hiddenByToggle = null;
   }
-  $('btn-hide').textContent = hide ? '顯示全部畫線' : '隱藏全部畫線';
-  $('btn-hide').classList.toggle('on', hide);
+  ws.refreshActions?.();
 }
-$('btn-hide').onclick = () => setAllHidden(!hiddenByToggle);
 
-// ---- 第 9 項：toJSON → localStorage → fromJSON ----
-// 存檔時若正處於「全部隱藏」狀態，把被暫時隱藏的線還原成 visible 再存，避免把暫時狀態寫進存檔。
-function snapshot() {
+/** 存檔用的畫線：暫時被「全部隱藏」藏起來的線，存成可見 */
+function snapshotDrawings() {
   const doc = chart().drawings.toJSON();
   if (hiddenByToggle && Array.isArray(doc?.drawings)) {
     doc.drawings = doc.drawings.map((x) => (hiddenByToggle.has(x.id) ? { ...x, visible: true } : x));
   }
   return doc;
 }
-function save(reason = '手動') {
+
+function applyDrawings(entry) {
+  loadingDrawings++;
   try {
-    const doc = snapshot();
-    localStorage.setItem(DRAW_KEY, JSON.stringify(doc));
-    status(`已存檔（${reason}）：${doc?.drawings?.length ?? 0} 條畫線，${new Date().toLocaleTimeString('zh-TW')}`);
+    hiddenByToggle = null;
+    chart().drawings.fromJSON(entry?.doc ?? null);
+  } finally {
+    loadingDrawings--;
+  }
+  ws.refreshActions?.();
+}
+
+async function loadDrawingsFor(sym) {
+  if (!sym) return;
+  drawingsSymbol = sym;
+  const local = store.loadDrawingsLocal(sym);
+  applyDrawings(local);
+  const best = await store.loadDrawings(sym); // 跟雲端比 updated_at
+  if (drawingsSymbol === sym && best && best.updated_at !== local?.updated_at) applyDrawings(best);
+}
+
+function onDrawingChange() {
+  if (loadingDrawings || !drawingsSymbol) return;
+  store.saveDrawings(drawingsSymbol, snapshotDrawings());
+}
+
+// ---------------------------------------------------------------- 設定：套用與儲存
+function applyWorkspace(state) {
+  if (!state) return;
+  applying++;
+  try {
+    ws.applyState(state);
   } catch (e) {
-    status(`存檔失敗：${e.message}`);
+    console.warn('套用設定失敗', e);
+  } finally {
+    setTimeout(() => applying--, 1500); // applyState 之後的 state:changed 也忽略
   }
 }
-function load() {
-  let doc = null;
-  try { doc = JSON.parse(localStorage.getItem(DRAW_KEY) || 'null'); } catch {}
-  if (!doc) { status('localStorage 沒有存檔'); return; }
-  hiddenByToggle = null;
-  setAllHidden(false);
-  chart().drawings.fromJSON(doc);
-  status(`已從 localStorage 還原 ${chart().drawings.all().length} 條畫線`);
+
+function addDefaultIndicators() {
+  // 副圖由上到下：成交量＋均量、RSI(14)、MACD(12,26,9)。主圖預設不疊指標（MA 從指標選單打開）。
+  chart().addNativeIndicator('my.volume');
+  chart().addNativeIndicator('rsi');
+  chart().addNativeIndicator('macd');
 }
-$('btn-save').onclick = () => save();
-$('btn-load').onclick = () => load();
-$('btn-clear').onclick = () => { chart().drawings.clear(); status('已清除（Ctrl+Z 可復原）'); };
 
-// 自動存檔：畫線有變動 1 秒後寫入（階段三改成寫 Firestore）
-let timer = 0;
-const autosave = () => { clearTimeout(timer); timer = setTimeout(() => save('自動'), 1000); };
+// ---------------------------------------------------------------- 匯出 / 匯入 / 登入
+async function exportJson() {
+  if (drawingsSymbol) store.saveDrawings(drawingsSymbol, snapshotDrawings());
+  const data = await store.exportAll();
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `my-chart-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`已匯出 ${Object.keys(data.drawings).length} 個代號的畫線`);
+}
 
-ws.chart.ready().then(() => {
-  applyZoomAnchor();
+function importJson() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json,.json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!confirm('匯入會覆蓋檔案裡那些代號目前的畫線和設定，確定嗎？')) return;
+      const n = store.importAll(data);
+      settings = { watchlist: settings.watchlist, workspace: settings.workspace, ...(store.loadSettingsLocal() ?? {}) };
+      delete settings.updated_at;
+      if (settings.workspace) applyWorkspace(settings.workspace);
+      refreshWatchlist();
+      await loadDrawingsFor(symbolOf(chart().market?.symbol));
+      toast(`已匯入 ${n} 個代號的畫線`);
+    } catch (e) {
+      toast(`匯入失敗：${e.message}`, 'error');
+    }
+  };
+  input.click();
+}
+
+async function account() {
+  if (!store.status.enabled) {
+    toast('尚未設定 Firebase：目前畫線只存在這台瀏覽器（見 README）', 'error');
+    return;
+  }
+  try {
+    if (store.status.user) {
+      if (confirm(`目前登入：${store.status.user.email}\n要登出嗎？（本機的畫線會保留）`)) await store.signOut();
+    } else {
+      await store.signIn();
+    }
+  } catch (e) {
+    toast(`登入失敗：${e.message}`, 'error');
+  }
+}
+
+// ---------------------------------------------------------------- 啟動
+ws.chart.ready().then(async () => {
+  chart().renderer.set('zoomAnchor', 'cursor'); // 滾輪以滑鼠位置為中心縮放
   chart().renderer.set('countdown', false); // 收盤後日線資料，不需要 K 棒倒數
-  // 讓工具列選單旁顯示 Alt+F 提示（workspace 自己會推 Alt+T/H/V）
   try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F' }); } catch {}
-  load();
+
+  if (settings.workspace) applyWorkspace(settings.workspace);
+  else addDefaultIndicators();
+  // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
+  if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
+
   for (const ev of ['drawing:created', 'drawing:edited', 'drawing:removed', 'drawing:history', 'drawing:groups']) {
-    chart().on(ev, autosave);
+    chart().on(ev, onDrawingChange);
   }
-  if (!AGGREGATE) status('實驗模式 ?noagg：provider 不合併週/月 K，不論哪個週期都只回日 K');
+  chart().on('market:changed', ({ symbol }) => {
+    const sym = symbolOf(symbol);
+    if (sym !== drawingsSymbol) loadDrawingsFor(sym);
+  });
+  ws.on('state:changed', () => {
+    if (applying) return;
+    settings.workspace = stripState(ws.getState());
+    persistSettings();
+  });
+  await loadDrawingsFor(symbolOf(chart().market?.symbol));
+
+  store.onStatus((s) => {
+    if (s.error) toast(s.error, 'error');
+    ws.refreshActions?.();
+  });
+  await store.initAuth(async (user) => {
+    if (!user) return;
+    toast(`已登入：${user.email}`);
+    const remote = await store.loadSettings(); // 比 updated_at，新的那份勝出
+    if (remote) {
+      const changed = JSON.stringify(remote.workspace) !== JSON.stringify(settings.workspace);
+      settings = { watchlist: remote.watchlist ?? settings.watchlist, workspace: remote.workspace ?? settings.workspace };
+      if (changed && settings.workspace) applyWorkspace(settings.workspace);
+      refreshWatchlist();
+    }
+    await loadDrawingsFor(symbolOf(chart().market?.symbol));
+  });
 });

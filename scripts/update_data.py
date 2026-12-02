@@ -181,6 +181,22 @@ def update_one(item: dict, full: bool, dry_run: bool) -> str:
     return summary
 
 
+def write_summary(items: list[dict]) -> None:
+    """data/_summary.json：每檔最後兩根收盤，給網頁的自選清單顯示最新價與漲跌%，不必載入整份歷史。"""
+    out = {}
+    for item in items:
+        bars = load_existing(DATA_DIR / f"{symbol_to_file(item['symbol'])}.json")
+        if not bars:
+            continue
+        last = bars[-1]
+        prev = bars[-2] if len(bars) > 1 else None
+        out[item["symbol"]] = {"t": last["t"], "c": last["c"], "prev": prev["c"] if prev else None}
+    path = DATA_DIR / "_summary.json"
+    new_text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+    if not path.exists() or path.read_text(encoding="utf-8") != new_text:
+        path.write_text(new_text, encoding="utf-8")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="更新 data/*.json 日 K 資料")
     ap.add_argument("symbols", nargs="*", help="只更新這些代號（預設全部）")
@@ -205,6 +221,9 @@ def main() -> int:
         except Exception as e:
             failed.append((item["symbol"], f"{type(e).__name__}: {e}"))
             print(f"[FAIL] {item['symbol']}: {type(e).__name__}: {e}", flush=True)
+
+    if not args.dry_run and not args.symbols:
+        write_summary(json.loads(SYMBOLS_FILE.read_text(encoding="utf-8")))
 
     if failed:
         print("\n失敗清單（已保留舊檔案）：")
