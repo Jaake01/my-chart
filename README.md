@@ -77,7 +77,7 @@ python scripts/update_data.py
 
 ### 自動更新與部署（GitHub Actions）
 
-`.github/workflows/update-and-deploy.yml` 每天跑兩次：台灣時間 14:30（台股收盤後）、06:30（美股收盤後）。流程：抓資料 → commit → build 網頁 → 部署到 GitHub Pages，全部在同一個 workflow 裡。
+`.github/workflows/update-and-deploy.yml` 每天跑兩次：台灣時間 14:30（台股收盤後）、06:30（美股收盤後）。流程：抓資料 → commit → build 網頁 → 部署到 GitHub Pages，全部在同一個 workflow 裡。程式合併到 `main` 時也會自動跑一次，讓新版網頁馬上上線。
 
 **手動觸發**：GitHub repo 頁面 → Actions → 左邊選 `update-and-deploy` → 右邊 `Run workflow` → 選 `main` → `Run workflow`。
 

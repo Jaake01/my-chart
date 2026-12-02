@@ -5,6 +5,9 @@ on:
     - cron: '30 6 * * *'   # 台灣時間 14:30，台股收盤後
     - cron: '30 22 * * *'  # 台灣時間 06:30，美股收盤後
   workflow_dispatch:
+  # 程式合併到 main 後馬上重新部署（Actions 用 GITHUB_TOKEN 推的資料 commit 不會觸發，不會無限循環）
+  push:
+    branches: [main]
   # PR 上只檢查「抓得到資料、網頁 build 得起來」，不 commit、不部署
   pull_request:
 
