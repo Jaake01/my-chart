@@ -2,6 +2,7 @@ import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { LocalJsonProvider } from './localProvider.js';
+import symbolList from '../symbols.json';
 
 registerLocale(zhHant);
 
@@ -9,9 +10,19 @@ registerLocale(zhHant);
 const params = new URLSearchParams(location.search);
 const AGGREGATE = !params.has('noagg');
 
-const SYMBOLS = [
-  { ticker: 'BTCUSDT', symbol: 'BINANCE:BTCUSDT', name: '比特幣', type: 'crypto', timezone: 'Etc/UTC', session: '24x7' },
-];
+// 代號清單跟 Python 抓資料腳本共用 symbols.json
+const MARKET = {
+  crypto: { type: 'crypto', timezone: 'Etc/UTC', session: '24x7' },
+  tw: { type: 'stock', timezone: 'Asia/Taipei', session: '0900-1330' },
+  us: { type: 'stock', timezone: 'America/New_York', session: '0930-1600' },
+  index: { type: 'index', timezone: 'America/New_York', session: '0930-1600' },
+};
+const SYMBOLS = symbolList.map((s) => ({
+  ticker: s.symbol.split(':').pop(),
+  symbol: s.symbol,
+  name: s.name_zh,
+  ...(MARKET[s.market] ?? MARKET.us),
+}));
 
 const provider = new LocalJsonProvider(SYMBOLS, { aggregate: AGGREGATE });
 const DRAW_KEY = 'my-chart.spike.drawings.BTCUSDT';

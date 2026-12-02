@@ -1,0 +1,89 @@
+name: update-and-deploy
+
+on:
+  schedule:
+    - cron: '30 6 * * *'   # 台灣時間 14:30，台股收盤後
+    - cron: '30 22 * * *'  # 台灣時間 06:30，美股收盤後
+  workflow_dispatch:
+  # PR 上只檢查「抓得到資料、網頁 build 得起來」，不 commit、不部署
+  pull_request:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update-and-deploy-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    outputs:
+      data_ok: ${{ steps.fetch.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # 某一檔失敗時腳本 exit 1，但成功的檔案照樣 commit、照樣部署；最後再把整個 run 標成失敗
+      - name: 抓資料
+        id: fetch
+        continue-on-error: true
+        run: python scripts/update_data.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
+      - name: commit 並 push 資料
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "資料沒有變化"
+          else
+            git commit -m "資料更新 $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: update
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  report:
+    needs: [update, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 有任何代號抓取失敗就讓整個 run 變紅
+        if: needs.update.outputs.data_ok != 'true'
+        run: |
+          echo "::error::有代號抓取失敗，請看 update job 的「抓資料」步驟輸出（失敗的檔案已保留舊資料）"
+          exit 1
+      - run: echo "全部完成"

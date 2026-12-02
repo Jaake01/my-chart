@@ -1,0 +1,4 @@
+[
+  { "symbol": "BINANCE:BTCUSDT", "name_zh": "比特幣", "source": "binance", "market": "crypto" },
+  { "symbol": "2330.TW", "name_zh": "台積電", "source": "yahoo", "market": "tw" }
+]
