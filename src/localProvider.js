@@ -98,7 +98,7 @@ export class LocalJsonProvider {
         .then((doc) => {
           // 台股成交量顯示成「張」（股數 ÷ 1000），其他市場維持原單位
           const div = s?.volumeDivisor ?? 1;
-          return doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v / div }));
+          return doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: div === 1 ? b.v : Math.round(b.v / div) }));
         });
       this.cache.set(ticker, p);
       p.catch(() => this.cache.delete(ticker));
