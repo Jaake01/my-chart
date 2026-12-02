@@ -1,0 +1,25 @@
+{
+  "name": "my-chart",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jaake01/my-chart.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Jaake01/my-chart/issues"
+  },
+  "homepage": "https://github.com/Jaake01/my-chart#readme",
+  "dependencies": {
+    "@luxalgo/vela": "0.10.21"
+  },
+  "devDependencies": {
+    "vite": "8.4.0"
+  },
+  "private": true,
+  "type": "module"
+}

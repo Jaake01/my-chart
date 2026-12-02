@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>my-chart 試做（Vela）</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #131722; color: #d1d4dc;
+      font-family: system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+    body { display: flex; flex-direction: column; }
+    #spike { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px;
+      border-bottom: 1px solid #2a2e39; font-size: 13px; }
+    #spike button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; border-radius: 4px;
+      padding: 4px 8px; font: inherit; cursor: pointer; }
+    #spike button:hover { background: #363a45; }
+    #spike button.on { background: #2962ff; border-color: #2962ff; color: #fff; }
+    #spike .tag { opacity: .7; }
+    #status { margin-left: auto; opacity: .8; }
+    #chart { flex: 1; min-height: 0; }
+  </style>
+</head>
+<body>
+  <div id="spike">
+    <span class="tag">試做面板：</span>
+    <button id="btn-zoom" title="滾輪縮放中心">縮放中心：右側</button>
+    <button id="btn-hide" title="一鍵隱藏 / 顯示全部畫線">隱藏全部畫線</button>
+    <button id="btn-save" title="畫線 toJSON() 存到 localStorage">存檔</button>
+    <button id="btn-load" title="從 localStorage fromJSON() 還原">讀檔</button>
+    <button id="btn-clear" title="清除全部畫線（可撤銷）">清除畫線</button>
+    <span id="status"></span>
+  </div>
+  <div id="chart"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
