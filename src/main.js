@@ -4,6 +4,7 @@ import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues } from './indicators.js';
 import symbolList from '../symbols.json';
 import { LocalJsonProvider } from './localProvider.js';
+import { startLiveSummary } from './binanceLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
 import * as store from './store.js';
 
@@ -22,6 +23,7 @@ const SYMBOLS = symbolList.map((s) => ({
   symbol: s.symbol,
   name: s.name_zh,
   market: s.market,
+  source: s.source,
   ...(MARKET[s.market] ?? MARKET.us),
 }));
 const byTicker = new Map(SYMBOLS.map((s) => [s.ticker, s]));
@@ -44,12 +46,25 @@ function stripState(state) {
   return { ...state, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
 }
 
+// ---------------------------------------------------------------- 即時報價（Binance）
+// 加密貨幣的最新價直接從 Binance WebSocket 來；股票維持每天兩次的靜態資料
+const live = {};
+const liveListeners = new Set();
+startLiveSummary(
+  SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symbol),
+  (sym, v) => {
+    live[sym] = v;
+    for (const f of liveListeners) f(sym, v);
+  },
+);
+
 // ---------------------------------------------------------------- 外掛：自選清單
 registerWatchlist({
   symbols: SYMBOLS,
   getList: () => settings.watchlist,
   setList: (list) => { settings.watchlist = list; persistSettings(); },
-  loadSummary: () => fetch('./data/_summary.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})),
+  loadSummary: () => fetch('./data/_summary.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).then((s) => ({ ...s, ...live })),
+  onLive: (f) => { liveListeners.add(f); return () => liveListeners.delete(f); },
 });
 
 // ---------------------------------------------------------------- 外掛：上方工具列按鈕
@@ -152,7 +167,7 @@ const ws = new VelaWorkspace('#chart', {
   theme: 'dark',
   locale: 'zh-Hant',
   timezone: 'Asia/Taipei',
-  live: false,
+  live: true, // 加密貨幣由 Binance WebSocket 即時更新；股票的 subscribe 是空的，不會輪詢
   volume: false, // 不用 Vela 疊在主圖的成交量，改用副圖的「成交量＋均量」
   persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,
