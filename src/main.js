@@ -6,6 +6,7 @@ import { setupInteraction } from './interact.js';
 import symbolList from '../symbols.json';
 import { LocalJsonProvider } from './localProvider.js';
 import { startLiveSummary } from './binanceLive.js';
+import { watchStock } from './stockLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
 import * as store from './store.js';
 
@@ -47,17 +48,21 @@ function stripState(state) {
   return { ...state, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
 }
 
-// ---------------------------------------------------------------- 即時報價（Binance）
-// 加密貨幣的最新價直接從 Binance WebSocket 來；股票維持每天兩次的靜態資料
+// ---------------------------------------------------------------- 即時報價
+// 加密貨幣：Binance WebSocket；股票：Cloudflare Worker（src/live-config.js 有設網址才會開）
 const live = {};
 const liveListeners = new Set();
-startLiveSummary(
-  SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symbol),
-  (sym, v) => {
-    live[sym] = v;
-    for (const f of liveListeners) f(sym, v);
-  },
-);
+const publishLive = (sym, v) => {
+  live[sym] = v;
+  for (const f of liveListeners) f(sym, v);
+};
+startLiveSummary(SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symbol), publishLive);
+for (const s of SYMBOLS.filter((x) => x.source === 'yahoo')) {
+  watchStock(s.symbol, ({ bars }) => {
+    const cur = bars.at(-1);
+    publishLive(s.symbol, { t: cur.t, c: cur.c, prev: bars.length > 1 ? bars.at(-2).c : null });
+  });
+}
 
 // ---------------------------------------------------------------- 外掛：自選清單
 registerWatchlist({
@@ -170,7 +175,7 @@ const ws = new VelaWorkspace('#chart', {
   theme: 'dark',
   locale: 'zh-Hant',
   timezone: 'Asia/Taipei',
-  live: true, // 加密貨幣由 Binance WebSocket 即時更新；股票的 subscribe 是空的，不會輪詢
+  live: true, // 加密貨幣由 Binance WebSocket、股票由 Worker 輪詢即時更新（見 localProvider.subscribe）
   volume: false, // 不用 Vela 疊在主圖的成交量，改用副圖的「成交量＋均量」
   persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,

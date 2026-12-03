@@ -31,7 +31,9 @@ npm run dev
 - **畫線依代號分開存**，日／週／月看到同一組畫線（用時間＋價格定位）。
 - **儲存**：畫線、指標設定、自選清單、最後開啟的代號與週期，都先存在這台瀏覽器（localStorage），登入 Google 後自動同步到 Firestore（停止操作 1 秒後寫入）。沒登入或沒網路時只存在本機，恢復後再補傳；兩邊衝突時以 `updated_at` 比較新的為準。
 - **匯出／匯入 JSON**：所有代號的畫線＋設定，當作手動備份。
-- **加密貨幣即時更新**：Binance 的代號開啟時，先用 Binance REST 補上 `data/*.json` 之後的 K 棒，再用 WebSocket 即時更新最新一根（日／週／月 K 都有），右側清單的價格和漲跌% 也會跟著跳。Binance 的公開行情有開 CORS，瀏覽器直接連，不需要後端（`src/binanceLive.js`）。股票仍然是每天更新兩次的靜態資料。
+- **即時更新（混合模式）**：歷史 K 棒用 `data/*.json`，打開時再向即時來源補上最近幾根，之後持續更新最新一根（日／週／月 K 都有），右側清單的價格和漲跌% 也會跟著跳。
+  - 加密貨幣：Binance 公開行情（有開 CORS，瀏覽器直接連），WebSocket 每 1～2 秒推送（`src/binanceLive.js`）。
+  - 股票：每 15 秒問一次自己的 Cloudflare Worker，由它代抓 Yahoo Finance（`src/stockLive.js`、`worker/stock-live.js`）。要先部署 Worker，見下方「股票即時」；沒設定就維持每天更新兩次的靜態資料。Yahoo 的報價可能有延遲，以 Yahoo 網站上顯示的為準。
 
 ## Firebase 設定（第一次）
 
@@ -86,6 +88,21 @@ python scripts/update_data.py
 **第一次使用前要設定一次**：repo 頁面 → Settings → Pages → Build and deployment 的 Source 選 **GitHub Actions**。
 
 網址：https://jaake01.github.io/my-chart/
+
+## 股票即時（Cloudflare Worker）
+
+瀏覽器不能直接讀 Yahoo Finance（沒開 CORS），所以要一個小小的雲端程式代抓。Cloudflare Worker 免費方案每天 10 萬次請求，一個人用綽綽有餘（每 15 秒一次、整天開著約 5,800 次）。
+
+1. 到 https://dash.cloudflare.com/sign-up 註冊（免費，不用信用卡）。
+2. 左側 **Compute (Workers)** → **Workers & Pages** → **Create** → **Start with Hello World!** → 名稱填 `my-chart-live` → **Deploy**。
+3. 部署完按 **Edit code**，把編輯器裡的程式全部刪掉，貼上 repo 裡 `worker/stock-live.js` 的內容 → 右上 **Deploy**。
+4. 記下網址，長得像 `https://my-chart-live.<你的帳號>.workers.dev`。用瀏覽器打開 `<網址>/?symbols=2330.TW`，看到 JSON 就是成功了。
+5. 把網址填進 `src/live-config.js` 的 `STOCK_LIVE_URL`，commit、push 到 `main`，網頁自動重新部署。
+
+- 會用指令的話也可以：`npx wrangler login`，然後 `npx wrangler deploy --config worker/wrangler.toml`。
+- 只允許 `https://jaake01.github.io` 和本機開發（localhost、區網 IP）的網頁呼叫，要改就改 `worker/stock-live.js` 最上面的 `ALLOWED_ORIGINS`。
+- 改了 `worker/stock-live.js` 要再貼一次（或再 `wrangler deploy` 一次），push 到 GitHub 不會自動更新 Worker。
+- 分頁切到背景時會暫停輪詢，切回來馬上更新。
 
 ## 授權
 

@@ -1,0 +1,5 @@
+# 用 wrangler 指令部署時才需要（在 Cloudflare 網頁上貼程式碼就用不到）：
+#   npx wrangler deploy --config worker/wrangler.toml
+name = "my-chart-live"
+main = "stock-live.js"
+compatibility_date = "2026-11-01"

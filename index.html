@@ -8,6 +8,11 @@
   <style>
     html, body { margin: 0; height: 100%; background: #131722; color: #d1d4dc; overflow: hidden;
       font-family: system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+    /* 看得清楚：Vela 預設把「關閉中的開關」和「不能按的按鈕」調得很淡，深色背景上幾乎看不到 */
+    /* 左側畫線工具列：磁吸、保持繪圖模式、同步繪圖關閉時是 inline style opacity:.5（開啟時另有底色區分） */
+    .vela-dtb-btn[style*="opacity"], .vela-dtb-icon[style*="opacity"] { opacity: .9 !important; }
+    /* 上方復原／重做沒東西可復原時：.35 → .6，還看得出是不能按 */
+    .vela-widget-tool:disabled, .vela-ot-btn:disabled { opacity: .6 !important; }
     #chart { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   </style>
 </head>
