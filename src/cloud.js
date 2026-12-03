@@ -52,3 +52,10 @@ export async function listDocs(path) {
   const snap = await a.fs.getDocs(a.fs.collection(a.db, ...path));
   return snap.docs.map((d) => ({ id: d.id, data: d.data() }));
 }
+
+/** 即時監聽一份文件；cb(data|null)。回傳取消函式。 */
+export async function watchDoc(path, cb) {
+  const a = await load();
+  if (!a) return () => {};
+  return a.fs.onSnapshot(a.fs.doc(a.db, ...path), (snap) => cb(snap.exists() ? snap.data() : null), (e) => cb(null, e));
+}

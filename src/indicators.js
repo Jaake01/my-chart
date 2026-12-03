@@ -9,6 +9,15 @@
 import { registerNativeIndicator } from '@luxalgo/vela/plugin';
 
 export const UP = '#089981';
+
+/**
+ * 自訂指標最近一次算出的數值，給「點線開設定」判斷點到哪條線用。
+ * id → { times: Map<time, index>, lines: [{ values, kind }] }
+ */
+export const lastValues = new Map();
+function remember(id, bars, lines) {
+  lastValues.set(id, { times: new Map(bars.map((b, i) => [b.time, i])), lines });
+}
 export const DOWN = '#f23645';
 
 function sma(values, len) {
@@ -57,7 +66,7 @@ function makeIndicator(compute) {
       setInputs(i) { inputs = i; run(); },
       suspend() { paused = true; },
       resume() { paused = false; run(); },
-      stop() { ctx = null; },
+      stop() { if (ctx) lastValues.delete(ctx.id); ctx = null; },
     };
   };
 }
@@ -88,19 +97,23 @@ registerNativeIndicator({
   create: makeIndicator((bars, inp, id) => {
     const closes = bars.map((b) => b.close);
     const series = [];
+    const lines = [];
     MA_DEFAULTS.forEach((d, i) => {
       const n = i + 1;
       if (inp[`show${n}`] === false) return;
       const len = Number(inp[`len${n}`]) || d.len;
+      const vals = sma(closes, len);
+      lines.push({ values: vals, kind: 'line' });
       series.push({
         id: `${id}-ma${n}`,
         title: `MA${len}`,
         paneId: '',
         kind: 'line',
-        points: points(bars, sma(closes, len)),
+        points: points(bars, vals),
         style: { color: inp[`color${n}`] || d.color, width: 1, lineStyle: 'solid' },
       });
     });
+    remember(id, bars, lines);
     return { series };
   }),
 });
@@ -123,11 +136,12 @@ registerNativeIndicator({
   inputsSchema: () => volSchema,
   defaultInputs: () => Object.fromEntries(volSchema.map((s) => [s.key, s.defval])),
   create: makeIndicator((bars, inp, id) => {
-    const vols = bars.map((b) => (Number.isFinite(b.volume) ? b.volume : null));
+    // 取整數：圖例和數值不會出現一長串小數（BTC 成交量 30,508.98 → 30,509）
+    const vols = bars.map((b) => (Number.isFinite(b.volume) ? Math.round(b.volume) : null));
     const up = inp.upColor || UP;
     const down = inp.downColor || DOWN;
     // 跟 TradingView 一樣：收盤 >= 開盤為上漲色
-    const colors = bars.map((b) => (b.close >= b.open ? up : down) + '99');
+    const colors = bars.map((b) => (b.close >= b.open ? up : down) + 'b3');
     const series = [
       {
         id: `${id}-vol`,
@@ -138,17 +152,21 @@ registerNativeIndicator({
         style: { color: up, width: 1, lineStyle: 'solid', base: 0 },
       },
     ];
+    const lines = [{ values: vols, kind: 'columns' }];
     if (inp.showMa !== false) {
       const len = Number(inp.maLength) || 20;
+      const ma = sma(vols, len).map((v) => (v == null ? null : Math.round(v)));
+      lines.push({ values: ma, kind: 'line' });
       series.push({
         id: `${id}-volma`,
         title: `均量 ${len}`,
         paneId: '',
         kind: 'line',
-        points: points(bars, sma(vols, len)),
+        points: points(bars, ma),
         style: { color: inp.maColor || '#2962ff', width: 1, lineStyle: 'solid' },
       });
     }
+    remember(id, bars, lines);
     return { series };
   }),
 });
