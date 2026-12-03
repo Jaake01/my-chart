@@ -21,17 +21,18 @@ const CSS = `
 .mc-wl-row:hover{background:rgba(128,128,128,.12)}
 .mc-wl-row.on{background:rgba(41,98,255,.18)}
 .mc-wl-sym{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mc-wl-name{opacity:.65;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-wl-name{color:#a3a6af;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mc-wl-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mc-wl-del{opacity:0;background:none;border:0;color:inherit;cursor:pointer;font-size:14px;padding:0}
 .mc-wl-row:hover .mc-wl-del{opacity:.6}
 .mc-wl-del:hover{opacity:1!important}
 @media (hover:none){.mc-wl-del{opacity:.5}}
 .mc-wl-add{display:flex;gap:6px;padding:10px}
-.mc-wl-add select{flex:1;min-width:0;background:rgba(128,128,128,.12);color:inherit;border:1px solid rgba(128,128,128,.3);border-radius:4px;padding:5px;font:inherit}
+.mc-wl-add select{color-scheme:dark;flex:1;min-width:0;background:rgba(128,128,128,.12);color:inherit;border:1px solid rgba(128,128,128,.3);border-radius:4px;padding:5px;font:inherit}
 .mc-wl-add button{background:#2962ff;color:#fff;border:0;border-radius:4px;padding:5px 10px;font:inherit;cursor:pointer}
-.mc-wl-add button:disabled{opacity:.4;cursor:default}
-.mc-wl-empty{padding:16px 10px;opacity:.6}
+.mc-wl-add select:disabled{opacity:1;color:#a3a6af}
+.mc-wl-add button:disabled{background:#2a2e39;color:#a3a6af;cursor:default}
+.mc-wl-empty{padding:16px 10px;color:#a3a6af}
 `;
 
 const fmtPrice = (v) =>
