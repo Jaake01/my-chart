@@ -33,14 +33,32 @@ const tickerOf = (sym) => String(sym ?? '').split(':').pop();
 const symbolOf = (vsym) => byTicker.get(tickerOf(vsym))?.symbol ?? null;
 
 // ---------------------------------------------------------------- 使用者設定
-// { watchlist: string[], workspace: <ws.getState() 去掉畫線> }
-let settings = { watchlist: SYMBOLS.map((s) => s.symbol), workspace: null, ...(store.loadSettingsLocal() ?? {}) };
+// { watchlist: string[], workspace: <ws.getState() 去掉畫線>, known: string[] }
+// known：這個使用者「看過」的 symbols.json 代號。之後 symbols.json 新增的代號會自動加到自選清單最後面，
+// 使用者自己刪掉的代號（還在 known 裡）不會被加回來。
+const ALL_SYMBOLS = SYMBOLS.map((s) => s.symbol);
+const LEGACY_KNOWN = ['BINANCE:BTCUSDT', '2330.TW']; // 還沒有 known 欄位時的 symbols.json 內容
+function withNewSymbols(s) {
+  const known = new Set(s.known ?? LEGACY_KNOWN);
+  const list = s.watchlist ?? [];
+  const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !list.includes(x));
+  return { next: { ...s, watchlist: [...list, ...added], known: ALL_SYMBOLS }, added: added.length > 0 };
+}
+
+let settings = store.loadSettingsLocal() ?? { watchlist: ALL_SYMBOLS, workspace: null, known: ALL_SYMBOLS };
+settings = { watchlist: ALL_SYMBOLS, workspace: null, ...settings };
 delete settings.updated_at;
 let applying = 0; // 套用設定中，不要回頭存檔
 
 function persistSettings() {
   if (applying) return;
-  store.saveSettings({ watchlist: settings.watchlist, workspace: settings.workspace });
+  store.saveSettings({ watchlist: settings.watchlist, workspace: settings.workspace, known: settings.known });
+}
+
+{
+  const { next, added } = withNewSymbols(settings);
+  settings = next;
+  if (added) persistSettings();
 }
 
 function stripState(state) {
@@ -385,8 +403,9 @@ function importJson() {
       const data = JSON.parse(await file.text());
       if (!confirm('匯入會覆蓋檔案裡那些代號目前的畫線和設定，確定嗎？')) return;
       const n = store.importAll(data);
-      settings = { watchlist: settings.watchlist, workspace: settings.workspace, ...(store.loadSettingsLocal() ?? {}) };
+      settings = { watchlist: settings.watchlist, workspace: settings.workspace, known: settings.known, ...(store.loadSettingsLocal() ?? {}) };
       delete settings.updated_at;
+      settings = withNewSymbols(settings).next;
       if (settings.workspace) applyWorkspace(settings.workspace);
       refreshWatchlist();
       await loadDrawingsFor(symbolOf(chart().market?.symbol));
@@ -462,8 +481,14 @@ ws.chart.ready().then(async () => {
 
   const applyRemoteSettings = (remote) => {
     const changed = JSON.stringify(remote.workspace) !== JSON.stringify(settings.workspace);
-    settings = { watchlist: remote.watchlist ?? settings.watchlist, workspace: remote.workspace ?? settings.workspace };
+    const merged = withNewSymbols({
+      watchlist: remote.watchlist ?? settings.watchlist,
+      workspace: remote.workspace ?? settings.workspace,
+      known: remote.known,
+    });
+    settings = merged.next;
     if (changed && settings.workspace) applyWorkspace(settings.workspace);
+    if (merged.added) persistSettings();
     refreshWatchlist();
   };
   let unwatchSettings = null;

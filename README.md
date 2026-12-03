@@ -67,7 +67,7 @@ npm run dev
    python scripts/update_data.py AAPL
    ```
 
-3. commit `symbols.json` 和新的 `data/*.json`，push 到 `main`。新代號會自動出現在自選清單的「新增」選單裡。
+3. commit `symbols.json` 和新的 `data/*.json`，push 到 `main`。新代號會自動加到每個人自選清單的最後面（以前自己刪掉的代號不會被加回來），也會出現在「新增」選單裡。
 
 ### 在本機更新資料
 
