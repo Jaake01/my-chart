@@ -44,7 +44,7 @@ const fmtPrice = (v) =>
  * @param {(list:string[]) => void} opts.setList
  * @param {() => Promise<Record<string,{c:number,prev:number|null}>>} opts.loadSummary
  */
-export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
+export function registerWatchlist({ symbols, getList, setList, loadSummary, onLive }) {
   const bySymbol = new Map(symbols.map((s) => [s.symbol, s]));
   const byTicker = new Map(symbols.map((s) => [s.ticker, s]));
 
@@ -64,6 +64,7 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
       root.className = 'mc-wl';
       body.append(style, root);
       let summary = {};
+      const cells = new Map(); // 代號 → { price, pct }，即時報價只更新這兩格
       let chart = null;
       let offMarket = null;
 
@@ -72,10 +73,23 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
         return byTicker.get(t)?.symbol;
       };
 
+      function paint(sym) {
+        const el = cells.get(sym);
+        if (!el) return;
+        const sm = summary[sym];
+        const chg = sm?.prev ? (sm.c / sm.prev - 1) * 100 : null;
+        el.price.textContent = fmtPrice(sm?.c);
+        el.pct.textContent = chg == null ? '—' : `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+        const color = chg == null ? '' : chg >= 0 ? UP : DOWN;
+        el.price.style.color = color;
+        el.pct.style.color = color;
+      }
+
       function render() {
         const list = getList().filter((s) => bySymbol.has(s));
         const cur = current();
         root.textContent = '';
+        cells.clear();
         if (list.length === 0) {
           const e = document.createElement('div');
           e.className = 'mc-wl-empty';
@@ -84,8 +98,6 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
         }
         for (const sym of list) {
           const info = bySymbol.get(sym);
-          const sm = summary[sym];
-          const chg = sm?.prev ? (sm.c / sm.prev - 1) * 100 : null;
           const row = document.createElement('div');
           row.className = 'mc-wl-row' + (sym === cur ? ' on' : '');
           row.title = `${sym} ${info.name}`;
@@ -100,12 +112,10 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
           left.append(a, b);
           const price = document.createElement('div');
           price.className = 'mc-wl-num';
-          price.textContent = fmtPrice(sm?.c);
           const pct = document.createElement('div');
           pct.className = 'mc-wl-num';
-          pct.textContent = chg == null ? '—' : `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
-          if (chg != null) pct.style.color = chg >= 0 ? UP : DOWN;
-          if (chg != null) price.style.color = chg >= 0 ? UP : DOWN;
+          cells.set(sym, { price, pct });
+          paint(sym);
           const del = document.createElement('button');
           del.className = 'mc-wl-del';
           del.textContent = '✕';
@@ -150,7 +160,8 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
       }
 
       refreshers.add(render);
-      loadSummary().then((s) => { summary = s || {}; render(); }).catch(() => render());
+      loadSummary().then((s) => { summary = { ...(s || {}), ...summary }; render(); }).catch(() => render());
+      const offLive = onLive?.((sym, v) => { summary[sym] = v; paint(sym); });
       render();
       return {
         onChart(c) {
@@ -162,7 +173,7 @@ export function registerWatchlist({ symbols, getList, setList, loadSummary }) {
           render();
         },
         onOpen: render,
-        destroy() { offMarket?.(); refreshers.delete(render); },
+        destroy() { offMarket?.(); offLive?.(); refreshers.delete(render); },
         refresh: render,
       };
     },

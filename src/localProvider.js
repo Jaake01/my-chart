@@ -1,4 +1,5 @@
 import { DataUnavailableError } from '@luxalgo/vela';
+import { BINANCE_INTERVAL, fetchKlines, pairOf, subscribeKlines } from './binanceLive.js';
 
 // 自訂 DataProvider：讀取 data/<代號>.json 的日 K，週 K / 月 K 由前端自己合併。
 // Vela 核心「不做」週期合併（docs/architecture/boundaries.md：There is no timeframe aggregation），
@@ -99,11 +100,51 @@ export class LocalJsonProvider {
           // 台股成交量顯示成「張」（股數 ÷ 1000），其他市場維持原單位
           const div = s?.volumeDivisor ?? 1;
           return doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: div === 1 ? b.v : Math.round(b.v / div) }));
-        });
+        })
+        .then((bars) => (s?.source === 'binance' ? this.fillBinanceTail(s.symbol, bars) : bars));
       this.cache.set(ticker, p);
       p.catch(() => this.cache.delete(ticker));
     }
     return this.cache.get(ticker);
+  }
+
+  /** JSON 一天只更新兩次：用 Binance REST 把最後一根之後的日 K 補上（最後一根也重抓，蓋掉沒收完的） */
+  async fillBinanceTail(symbol, bars) {
+    const from = bars.length ? bars.at(-1).time : undefined;
+    let tail;
+    try {
+      tail = await fetchKlines(pairOf(symbol), '1d', { startTime: from });
+    } catch {
+      return bars; // 連不上 Binance 就先用 JSON 的資料
+    }
+    if (!tail.length) return bars;
+    const keep = bars.filter((b) => b.time < tail[0].time);
+    return keep.concat(tail);
+  }
+
+  /**
+   * 即時串流：只有 Binance 的代號有。Vela 有 subscribe 時就不會再輪詢 getBars。
+   * 股票（Yahoo）回傳空的取消函式，維持每天更新兩次的靜態資料。
+   */
+  subscribe(ticker, timeframe, onBar) {
+    const s = this.list.find((x) => x.ticker === ticker);
+    const tf = normTf(timeframe);
+    if (s?.source !== 'binance' || !tf) return () => {};
+    return subscribeKlines(pairOf(s.symbol), BINANCE_INTERVAL[tf], (bar) => {
+      if (tf === 'D') this.patchDaily(ticker, bar); // 切到週／月 K 時，合併出來的最新一根也是新的
+      onBar(bar);
+    });
+  }
+
+  /** 把串流收到的日 K 寫回快取 */
+  patchDaily(ticker, bar) {
+    const p = this.cache.get(ticker);
+    if (!p) return;
+    p.then((daily) => {
+      const last = daily.at(-1);
+      if (!last || bar.time > last.time) daily.push(bar);
+      else if (bar.time === last.time) daily[daily.length - 1] = bar;
+    }).catch(() => {});
   }
 
   async getBars(ticker, timeframe, range = {}) {
