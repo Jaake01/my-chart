@@ -1,5 +1,6 @@
 import { DataUnavailableError } from '@luxalgo/vela';
 import { BINANCE_INTERVAL, fetchKlines, pairOf, subscribeKlines } from './binanceLive.js';
+import { fetchStockBars, stockLiveEnabled, watchStock } from './stockLive.js';
 
 // 自訂 DataProvider：讀取 data/<代號>.json 的日 K，週 K / 月 K 由前端自己合併。
 // Vela 核心「不做」週期合併（docs/architecture/boundaries.md：There is no timeframe aggregation），
@@ -33,6 +34,15 @@ function monthStart(t) {
   const d = new Date(t);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
+
+/** 把較新的日 K（tail）接到舊資料後面；重疊的日期以 tail 為準 */
+function mergeTail(bars, tail) {
+  if (!tail.length) return bars;
+  return bars.filter((b) => b.time < tail[0].time).concat(tail);
+}
+
+/** data/*.json 和 Worker 的 { t,o,h,l,c,v } → Vela 的 K 棒。div：台股成交量 ÷1000 顯示成「張」 */
+const fromRaw = (b, div = 1) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: div === 1 ? b.v : Math.round(b.v / div) });
 
 /** 把日 K 合併成週 K 或月 K；K 棒時間 = 該週期第一天 UTC 00:00 */
 export function aggregate(daily, tf) {
@@ -98,53 +108,77 @@ export class LocalJsonProvider {
         })
         .then((doc) => {
           // 台股成交量顯示成「張」（股數 ÷ 1000），其他市場維持原單位
-          const div = s?.volumeDivisor ?? 1;
-          return doc.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: div === 1 ? b.v : Math.round(b.v / div) }));
+          return doc.bars.map((b) => fromRaw(b, s?.volumeDivisor));
         })
-        .then((bars) => (s?.source === 'binance' ? this.fillBinanceTail(s.symbol, bars) : bars));
+        .then((bars) => this.fillTail(s, bars));
       this.cache.set(ticker, p);
       p.catch(() => this.cache.delete(ticker));
     }
     return this.cache.get(ticker);
   }
 
-  /** JSON 一天只更新兩次：用 Binance REST 把最後一根之後的日 K 補上（最後一根也重抓，蓋掉沒收完的） */
-  async fillBinanceTail(symbol, bars) {
-    const from = bars.length ? bars.at(-1).time : undefined;
-    let tail;
+  /**
+   * 混合模式：JSON 一天只更新兩次，打開時再向即時來源要最近的日 K 補上（最後一根也重抓，蓋掉沒收完的）。
+   * 加密貨幣問 Binance REST，股票問 Cloudflare Worker。連不上就先用 JSON 的資料。
+   */
+  async fillTail(s, bars) {
     try {
-      tail = await fetchKlines(pairOf(symbol), '1d', { startTime: from });
+      if (s?.source === 'binance') {
+        const from = bars.length ? bars.at(-1).time : undefined;
+        return mergeTail(bars, await fetchKlines(pairOf(s.symbol), '1d', { startTime: from }));
+      }
+      if (s?.source === 'yahoo' && stockLiveEnabled()) {
+        const v = (await fetchStockBars([s.symbol]))[s.symbol];
+        if (v) return mergeTail(bars, v.bars.map((b) => fromRaw(b, s.volumeDivisor)));
+      }
     } catch {
-      return bars; // 連不上 Binance 就先用 JSON 的資料
+      /* 即時來源失敗，用 JSON 的資料 */
     }
-    if (!tail.length) return bars;
-    const keep = bars.filter((b) => b.time < tail[0].time);
-    return keep.concat(tail);
+    return bars;
   }
 
   /**
-   * 即時串流：只有 Binance 的代號有。Vela 有 subscribe 時就不會再輪詢 getBars。
-   * 股票（Yahoo）回傳空的取消函式，維持每天更新兩次的靜態資料。
+   * 即時更新。Vela 有 subscribe 時就不會再輪詢 getBars。
+   * - 加密貨幣：Binance kline WebSocket，日／週／月各有自己的串流
+   * - 股票：每 15 秒問 Worker 拿最近 5 根日 K，寫回快取後再合併出目前週期的最後一根
+   * - 沒設定 Worker：回傳空的取消函式，維持靜態資料
    */
   subscribe(ticker, timeframe, onBar) {
     const s = this.list.find((x) => x.ticker === ticker);
     const tf = normTf(timeframe);
-    if (s?.source !== 'binance' || !tf) return () => {};
-    return subscribeKlines(pairOf(s.symbol), BINANCE_INTERVAL[tf], (bar) => {
-      if (tf === 'D') this.patchDaily(ticker, bar); // 切到週／月 K 時，合併出來的最新一根也是新的
-      onBar(bar);
-    });
+    if (!s || !tf) return () => {};
+    if (s.source === 'binance') {
+      return subscribeKlines(pairOf(s.symbol), BINANCE_INTERVAL[tf], (bar) => {
+        if (tf === 'D') this.patchDaily(ticker, [bar]); // 切到週／月 K 時，合併出來的最新一根也是新的
+        onBar(bar);
+      });
+    }
+    if (s.source === 'yahoo') {
+      return watchStock(s.symbol, async (v) => {
+        const daily = await this.patchDaily(ticker, v.bars.map((b) => fromRaw(b, s.volumeDivisor)));
+        const last = daily && aggregate(daily, tf).at(-1);
+        if (last) onBar({ ...last });
+      });
+    }
+    return () => {};
   }
 
-  /** 把串流收到的日 K 寫回快取 */
-  patchDaily(ticker, bar) {
+  /** 把即時收到的日 K 寫回快取（同一天覆蓋、較新的接在後面），回傳更新後的日 K 陣列 */
+  async patchDaily(ticker, bars) {
     const p = this.cache.get(ticker);
-    if (!p) return;
-    p.then((daily) => {
-      const last = daily.at(-1);
-      if (!last || bar.time > last.time) daily.push(bar);
-      else if (bar.time === last.time) daily[daily.length - 1] = bar;
-    }).catch(() => {});
+    if (!p || !bars.length) return null;
+    try {
+      const daily = await p;
+      for (const bar of bars) {
+        const last = daily.at(-1);
+        if (!last || bar.time > last.time) daily.push(bar);
+        else if (bar.time === last.time) daily[daily.length - 1] = bar;
+        // 比最後一根還舊的忽略（JSON 已經有收盤後的正式資料）
+      }
+      return daily;
+    } catch {
+      return null;
+    }
   }
 
   async getBars(ticker, timeframe, range = {}) {
