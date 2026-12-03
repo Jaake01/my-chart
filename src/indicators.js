@@ -18,6 +18,41 @@ export const lastValues = new Map();
 function remember(id, bars, lines) {
   lastValues.set(id, { times: new Map(bars.map((b, i) => [b.time, i])), lines });
 }
+
+/** 每條序列（series id）是線還是柱狀，給滑鼠判斷「有沒有指到」用 */
+export const seriesKind = new Map();
+
+// ---------------------------------------------------------------- 選取
+// 被選取的自訂指標，在線上每隔幾根 K 棒畫一個藍色小圓圈（跟 TradingView 一樣）
+export const SELECT_COLOR = '#2962ff';
+const SELECT_EVERY = 12;
+let selectedId = null;
+const rerun = new Map(); // indicator id → 重算函式
+
+/** 設定目前選取的指標（null = 取消選取），會讓新舊兩個指標重畫 */
+export function setSelectedIndicator(id) {
+  if (id === selectedId) return;
+  const old = selectedId;
+  selectedId = id;
+  rerun.get(old)?.();
+  rerun.get(id)?.();
+}
+
+/** 替每條線加一串圓圈；沒被選取時圓圈全部留空（序列的組合要固定，Vela 才會畫新加的序列） */
+function withSelection(id, bars, out) {
+  const on = id === selectedId;
+  const last = bars.length - 1;
+  const marks = out.series.filter((s) => s.kind !== 'circles').map((s) => ({
+    id: `${s.id}-sel`,
+    title: `${s.title}（選取）`,
+    paneId: '',
+    kind: 'circles',
+    display: { pane: true, priceScale: false, legend: false, dataWindow: false },
+    points: s.points.map((p, i) => ({ time: p.time, value: on && (last - i) % SELECT_EVERY === 0 ? p.value : null })),
+    style: { color: SELECT_COLOR, width: 3, lineStyle: 'solid' },
+  }));
+  return { ...out, series: [...out.series, ...marks] };
+}
 export const DOWN = '#f23645';
 
 function sma(values, len) {
@@ -57,16 +92,23 @@ function makeIndicator(compute) {
     let inputs = {};
     let paused = false;
     const run = () => {
-      if (ctx && !paused) ctx.emit(compute(ctx.bars(), inputs, ctx.id));
+      if (!ctx || paused) return;
+      const bars = ctx.bars();
+      const out = compute(bars, inputs, ctx.id);
+      for (const sr of out.series) seriesKind.set(sr.id, sr.kind);
+      ctx.emit(withSelection(ctx.id, bars, out));
     };
     return {
-      start(c, i) { ctx = c; inputs = i; paused = false; run(); },
+      start(c, i) { ctx = c; inputs = i; paused = false; rerun.set(c.id, run); run(); },
       onBars: run,
       onViewport() {},
       setInputs(i) { inputs = i; run(); },
       suspend() { paused = true; },
       resume() { paused = false; run(); },
-      stop() { if (ctx) lastValues.delete(ctx.id); ctx = null; },
+      stop() {
+        if (ctx) { lastValues.delete(ctx.id); rerun.delete(ctx.id); }
+        ctx = null;
+      },
     };
   };
 }
