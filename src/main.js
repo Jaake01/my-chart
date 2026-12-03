@@ -1,7 +1,7 @@
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
-import './indicators.js';
+import { lastValues } from './indicators.js';
 import symbolList from '../symbols.json';
 import { LocalJsonProvider } from './localProvider.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
@@ -157,6 +157,7 @@ const ws = new VelaWorkspace('#chart', {
   persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,
   formatters: { price: (v, ctx) => formatPrice(v, ctx) },
+  priceAxis: { ticks: (ctx) => axisTicks(ctx) },
   providers: { local: () => provider },
   drawings: { clearOnSymbolChange: true }, // 畫線依代號分開
   upColor: '#089981', // 綠漲
@@ -174,7 +175,7 @@ const chart = () => ws.chart;
 const LOOK = {
   layout: {
     background: '#131722',
-    textColor: '#b2b5be',
+    textColor: '#d1d4dc',
     fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, "Noto Sans TC", "Microsoft JhengHei", sans-serif',
     fontSize: 12,
   },
@@ -209,9 +210,30 @@ function twDecimals(v) {
 function formatPrice(v, ctx) {
   if (!Number.isFinite(v) || ctx.mode !== 'price') return ctx.fallback();
   const sym = byTicker.get(tickerOf(ws?.chart?.market?.symbol));
-  const d = sym?.market === 'tw' ? twDecimals(v) : ctx.decimals;
+  // 整數（例如成交量、整數價位）不顯示 .00
+  const d = Number.isInteger(v) ? 0 : sym?.market === 'tw' ? twDecimals(v) : ctx.decimals;
   return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
+
+// 成交量用「萬 / 億」顯示，數字比較短
+function compactZh(v) {
+  const a = Math.abs(v);
+  if (a >= 1e8) return `${+(v / 1e8).toFixed(2)}億`;
+  if (a >= 1e4) return `${+(v / 1e4).toFixed(a >= 1e6 ? 0 : 1)}萬`;
+  return Math.round(v).toLocaleString('en-US');
+}
+
+// 各窗格的「價格 → y 座標」，給點線開設定用；成交量窗格的刻度改成萬 / 億
+const paneGeom = new Map();
+function axisTicks(ctx) {
+  paneGeom.set(ctx.pane.id, { priceToY: ctx.priceToY });
+  if (ctx.mode !== 'price' || ctx.pane.kind !== 'study') return null;
+  const ids = (ws?.chart?.panes.list().find((x) => x.id === ctx.pane.id)?.indicators ?? []).map((i) => i.id);
+  const isVolume = ids.some((id) => lastValues.get(id)?.lines?.[0]?.kind === 'columns');
+  if (!isVolume) return null;
+  return ctx.defaults.map((t) => ({ ...t, label: compactZh(t.price) }));
+}
+
 const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); } };
 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
@@ -265,9 +287,21 @@ function applyDrawings(entry) {
   ws.refreshActions?.();
 }
 
+let unwatchDrawings = null;
+async function watchDrawingsFor(sym) {
+  unwatchDrawings?.();
+  unwatchDrawings = null;
+  const off = await store.watchDrawings(sym, (remote) => {
+    // 別的裝置存了這個代號的畫線 → 直接換上（不用重新整理）
+    if (drawingsSymbol === sym) { applyDrawings(remote); toast('已同步其他裝置的畫線'); }
+  });
+  if (drawingsSymbol === sym) unwatchDrawings = off; else off();
+}
+
 async function loadDrawingsFor(sym) {
   if (!sym) return;
   drawingsSymbol = sym;
+  watchDrawingsFor(sym);
   const local = store.loadDrawingsLocal(sym);
   applyDrawings(local);
   const best = await store.loadDrawings(sym); // 跟雲端比 updated_at
@@ -277,6 +311,35 @@ async function loadDrawingsFor(sym) {
 function onDrawingChange() {
   if (loadingDrawings || !drawingsSymbol) return;
   store.saveDrawings(drawingsSymbol, snapshotDrawings());
+}
+
+// ---------------------------------------------------------------- 點指標的線 → 開設定
+// Vela 沒有這個內建功能：用 onClick 的時間＋價位，跟自訂指標算出的數值比對，距離 8px 以內就打開它的設定。
+// （Vela 內建的 RSI、MACD 拿不到數值，請點圖例上的名稱或齒輪開設定。）
+const HIT_PX = 8;
+function onPlotClick({ time, price, paneId }) {
+  if (time == null || price == null || !paneId) return;
+  if (chart().drawings.getTool() || chart().drawings.getMode()) return; // 正在畫線 / 測量
+  const geom = paneGeom.get(paneId);
+  if (!geom) return;
+  const y = geom.priceToY(price);
+  const pane = chart().panes.list().find((x) => x.id === paneId);
+  let best = null;
+  for (const ind of pane?.indicators ?? []) {
+    const rec = lastValues.get(ind.id);
+    const i = rec?.times.get(time);
+    if (i == null) continue;
+    for (const line of rec.lines) {
+      const v = line.values[i];
+      if (v == null || !Number.isFinite(v)) continue;
+      // 線：離線的距離；柱狀：點在柱子範圍內也算
+      const d = line.kind === 'columns'
+        ? (price >= 0 && price <= v ? 0 : Math.abs(geom.priceToY(v) - y))
+        : Math.abs(geom.priceToY(v) - y);
+      if (d <= HIT_PX && (!best || d < best.d)) best = { id: ind.id, d };
+    }
+  }
+  if (best) chart().renderer.openIndicatorSettings(best.id);
 }
 
 // ---------------------------------------------------------------- 設定：套用與儲存
@@ -348,7 +411,16 @@ async function account() {
   }
   try {
     if (store.status.user) {
-      if (confirm(`目前登入：${store.status.user.email}\n要登出嗎？（本機的畫線會保留）`)) await store.signOut();
+      const st = store.status;
+      const info = [
+        `目前登入：${st.user.email}`,
+        `最後一次同步：${st.lastSync ? st.lastSync.toLocaleTimeString('zh-TW') : '（這次開啟後還沒有）'}`,
+        `待上傳：${store.pendingCount()} 筆`,
+        st.error ? `最後錯誤：${st.error}` : '目前沒有錯誤',
+        '',
+        '要登出嗎？（本機的畫線會保留）',
+      ].join('\n');
+      if (confirm(info)) await store.signOut();
     } else {
       await store.signIn();
     }
@@ -377,6 +449,7 @@ ws.chart.ready().then(async () => {
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
   });
+  chart().renderer.onClick?.(onPlotClick);
   ws.on('state:changed', () => {
     if (applying) return;
     settings.workspace = stripState(ws.getState());
@@ -385,20 +458,32 @@ ws.chart.ready().then(async () => {
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
   frameView();
 
+  let lastErr = null;
   store.onStatus((s) => {
-    if (s.error) toast(s.error, 'error');
+    if (s.error && s.error !== lastErr) toast(s.error, 'error');
+    lastErr = s.error;
     ws.refreshActions?.();
   });
+
+  const applyRemoteSettings = (remote) => {
+    const changed = JSON.stringify(remote.workspace) !== JSON.stringify(settings.workspace);
+    settings = { watchlist: remote.watchlist ?? settings.watchlist, workspace: remote.workspace ?? settings.workspace };
+    if (changed && settings.workspace) applyWorkspace(settings.workspace);
+    refreshWatchlist();
+  };
+  let unwatchSettings = null;
+  // 回到這個分頁時，再跟雲端比一次（手機切回瀏覽器時特別有用）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && store.status.user) loadDrawingsFor(drawingsSymbol);
+  });
   await store.initAuth(async (user) => {
-    if (!user) return;
-    toast(`已登入：${user.email}`);
+    unwatchSettings?.();
+    unwatchSettings = null;
+    if (!user) { unwatchDrawings?.(); unwatchDrawings = null; return; }
+    toast(`已登入：${user.email}，畫線會自動同步`);
     const remote = await store.loadSettings(); // 比 updated_at，新的那份勝出
-    if (remote) {
-      const changed = JSON.stringify(remote.workspace) !== JSON.stringify(settings.workspace);
-      settings = { watchlist: remote.watchlist ?? settings.watchlist, workspace: remote.workspace ?? settings.workspace };
-      if (changed && settings.workspace) applyWorkspace(settings.workspace);
-      refreshWatchlist();
-    }
+    if (remote) applyRemoteSettings(remote);
+    unwatchSettings = await store.watchSettings(applyRemoteSettings);
     await loadDrawingsFor(symbolOf(chart().market?.symbol));
   });
 });

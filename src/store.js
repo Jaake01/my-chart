@@ -40,7 +40,8 @@ function remotePath(key) {
   return ['users', uid, 'drawings', key.slice('drawings.'.length)];
 }
 
-export const status = { user: null, syncing: 0, error: null, enabled: cloud.cloudEnabled() };
+export const status = { user: null, syncing: 0, error: null, lastSync: null, enabled: cloud.cloudEnabled() };
+export const pendingCount = () => dirty().size;
 function notify() { for (const f of listeners) f(status); }
 export function onStatus(f) { listeners.add(f); f(status); return () => listeners.delete(f); }
 
@@ -58,6 +59,7 @@ async function upload(key) {
     await cloud.setDocData(remotePath(key), { json: JSON.stringify(val), updated_at: val.updated_at ?? 0 });
     const d = dirty(); d.delete(key); setDirty(d);
     status.error = null;
+    status.lastSync = new Date();
   } catch (e) {
     status.error = `同步失敗：${e.message}`;
   } finally {
@@ -160,3 +162,28 @@ export function importAll(data) {
   }
   return n;
 }
+
+// ---------------------------------------------------------------- 即時同步
+/**
+ * 監聽雲端某份資料：別的裝置存檔後（updated_at 比本機新），寫回本機並呼叫 onNewer(資料)。
+ * 回傳取消函式。沒登入時什麼都不做。
+ */
+async function watchKey(key, onNewer) {
+  if (!uid) return () => {};
+  const myUid = uid;
+  return cloud.watchDoc(remotePath(key), (raw, err) => {
+    if (err) { status.error = `即時同步中斷：${err.message}`; notify(); return; }
+    if (uid !== myUid) return;
+    const remote = unpack(raw);
+    if (!remote) return;
+    const local = lsGet(key);
+    if ((remote.updated_at ?? 0) > (local?.updated_at ?? 0)) {
+      lsSet(key, remote);
+      const d = dirty(); d.delete(key); setDirty(d);
+      status.lastSync = new Date(); notify();
+      onNewer(remote);
+    }
+  });
+}
+export const watchDrawings = (symbol, onNewer) => watchKey(drawKey(symbol), onNewer);
+export const watchSettings = (onNewer) => watchKey(SETTINGS_KEY, onNewer);
