@@ -2,6 +2,7 @@ import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues } from './indicators.js';
+import { setupInteraction } from './interact.js';
 import symbolList from '../symbols.json';
 import { LocalJsonProvider } from './localProvider.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
@@ -59,6 +60,8 @@ registerIcon('mc-magnet', svg('<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h
 registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
 registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
 registerIcon('mc-import', svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'));
+registerIcon('mc-gear', svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'));
+registerIcon('mc-trash', svg('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>'));
 registerIcon('mc-user', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'));
 
 const TF_FAVS = ['1D', 'W', '1M'];
@@ -223,7 +226,7 @@ function compactZh(v) {
   return Math.round(v).toLocaleString('en-US');
 }
 
-// 各窗格的「價格 → y 座標」，給點線開設定用；成交量窗格的刻度改成萬 / 億
+// 各窗格的「價格 → y 座標」，給滑鼠判斷指到哪個物件用；成交量窗格的刻度改成萬 / 億
 const paneGeom = new Map();
 function axisTicks(ctx) {
   paneGeom.set(ctx.pane.id, { priceToY: ctx.priceToY });
@@ -311,35 +314,6 @@ async function loadDrawingsFor(sym) {
 function onDrawingChange() {
   if (loadingDrawings || !drawingsSymbol) return;
   store.saveDrawings(drawingsSymbol, snapshotDrawings());
-}
-
-// ---------------------------------------------------------------- 點指標的線 → 開設定
-// Vela 沒有這個內建功能：用 onClick 的時間＋價位，跟自訂指標算出的數值比對，距離 8px 以內就打開它的設定。
-// （Vela 內建的 RSI、MACD 拿不到數值，請點圖例上的名稱或齒輪開設定。）
-const HIT_PX = 8;
-function onPlotClick({ time, price, paneId }) {
-  if (time == null || price == null || !paneId) return;
-  if (chart().drawings.getTool() || chart().drawings.getMode()) return; // 正在畫線 / 測量
-  const geom = paneGeom.get(paneId);
-  if (!geom) return;
-  const y = geom.priceToY(price);
-  const pane = chart().panes.list().find((x) => x.id === paneId);
-  let best = null;
-  for (const ind of pane?.indicators ?? []) {
-    const rec = lastValues.get(ind.id);
-    const i = rec?.times.get(time);
-    if (i == null) continue;
-    for (const line of rec.lines) {
-      const v = line.values[i];
-      if (v == null || !Number.isFinite(v)) continue;
-      // 線：離線的距離；柱狀：點在柱子範圍內也算
-      const d = line.kind === 'columns'
-        ? (price >= 0 && price <= v ? 0 : Math.abs(geom.priceToY(v) - y))
-        : Math.abs(geom.priceToY(v) - y);
-      if (d <= HIT_PX && (!best || d < best.d)) best = { id: ind.id, d };
-    }
-  }
-  if (best) chart().renderer.openIndicatorSettings(best.id);
 }
 
 // ---------------------------------------------------------------- 設定：套用與儲存
@@ -449,7 +423,8 @@ ws.chart.ready().then(async () => {
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
   });
-  chart().renderer.onClick?.(onPlotClick);
+  // K 線、指標：滑鼠移上去變手指、點一下選取、點兩下開設定、右鍵選單（見 interact.js）
+  setupInteraction({ chart, paneGeom, root: document.querySelector('#chart') });
   ws.on('state:changed', () => {
     if (applying) return;
     settings.workspace = stripState(ws.getState());
