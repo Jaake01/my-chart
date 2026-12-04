@@ -450,10 +450,16 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
       }
 
       // ---------------------------------------------------- 畫面
+      let lastListId = null;
       function render() {
         const st = getState();
         const lst = activeOf(st);
         const cur = current();
+        // 整個清單會重畫，先記住捲動位置，畫完再捲回去（否則點一檔股票就跳回最上面）。
+        // 切到另一個清單時才從最上面開始。
+        const oldBody = root.querySelector('.mc-wl-body');
+        const keepScroll = oldBody && lastListId === lst.id ? oldBody.scrollTop : 0;
+        lastListId = lst.id;
         root.textContent = '';
         cells.clear();
 
@@ -565,6 +571,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           bodyEl.append(row);
         });
         if (finder) root.append(finder);
+        if (keepScroll) bodyEl.scrollTop = keepScroll;
       }
 
       refreshers.add(render);
