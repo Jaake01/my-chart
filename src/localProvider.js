@@ -1,6 +1,7 @@
 import { DataUnavailableError } from '@luxalgo/vela';
 import { BINANCE_INTERVAL, fetchKlines, pairOf, subscribeKlines } from './binanceLive.js';
 import { fetchStockBars, stockLiveEnabled, watchStock } from './stockLive.js';
+import { iconUrl } from './symbolIcon.js';
 
 // 自訂 DataProvider：讀取 data/<代號>.json 的日 K，週 K / 月 K 由前端自己合併。
 // Vela 核心「不做」週期合併（docs/architecture/boundaries.md：There is no timeframe aggregation），
@@ -84,6 +85,11 @@ export class LocalJsonProvider {
 
   async listSymbols() {
     return this.list.map((s) => ({ ticker: s.ticker, description: s.name, type: s.type ?? 'crypto' }));
+  }
+
+  /** 商品圖示（狀態列、代號搜尋用）：public/logos/ 的 logo，沒有就畫文字徽章 */
+  resolveSymbolIcon(d) {
+    return iconUrl(this.list.find((x) => x.ticker === d?.ticker));
   }
 
   async getSymbolInfo(ticker) {

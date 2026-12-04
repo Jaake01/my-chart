@@ -3,8 +3,8 @@
   { "symbol": "BINANCE:ETHUSDT", "name_zh": "以太幣", "source": "binance", "market": "crypto" },
   { "symbol": "BINANCE:BNBUSDT", "name_zh": "幣安幣", "source": "binance", "market": "crypto" },
   { "symbol": "BINANCE:SOLUSDT", "name_zh": "Solana", "source": "binance", "market": "crypto" },
-  { "symbol": "^GSPC", "name_zh": "標普 500", "source": "yahoo", "market": "index" },
-  { "symbol": "^NDX", "name_zh": "那斯達克 100", "source": "yahoo", "market": "index" },
+  { "symbol": "^GSPC", "name_zh": "標普 500", "source": "yahoo", "market": "index", "badge": "500", "color": "#e53935" },
+  { "symbol": "^NDX", "name_zh": "那斯達克 100", "source": "yahoo", "market": "index", "badge": "100", "color": "#1e88e5" },
   { "symbol": "MSTR", "name_zh": "Strategy", "source": "yahoo", "market": "us" },
   { "symbol": "STRC", "name_zh": "Strategy 特別股", "source": "yahoo", "market": "us" },
   { "symbol": "CRCL", "name_zh": "Circle", "source": "yahoo", "market": "us" },
@@ -23,8 +23,8 @@
   { "symbol": "ROK", "name_zh": "羅克韋爾自動化", "source": "yahoo", "market": "us" },
   { "symbol": "MRVL", "name_zh": "邁威爾", "source": "yahoo", "market": "us" },
   { "symbol": "MU", "name_zh": "美光", "source": "yahoo", "market": "us" },
-  { "symbol": "0050.TW", "name_zh": "元大台灣50", "source": "yahoo", "market": "tw" },
-  { "symbol": "0056.TW", "name_zh": "元大高股息", "source": "yahoo", "market": "tw" },
+  { "symbol": "0050.TW", "name_zh": "元大台灣50", "source": "yahoo", "market": "tw", "badge": "50", "color": "#c62828" },
+  { "symbol": "0056.TW", "name_zh": "元大高股息", "source": "yahoo", "market": "tw", "badge": "56", "color": "#c62828" },
   { "symbol": "2330.TW", "name_zh": "台積電", "source": "yahoo", "market": "tw" },
   { "symbol": "2308.TW", "name_zh": "台達電", "source": "yahoo", "market": "tw" }
 ]
