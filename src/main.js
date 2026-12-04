@@ -3,14 +3,17 @@ import { registerLocale, registerWidgetAction, registerWidgetAttachment, registe
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues } from './indicators.js';
 import { setupInteraction } from './interact.js';
+import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
 import { LocalJsonProvider } from './localProvider.js';
 import { startLiveSummary } from './binanceLive.js';
 import { watchStock } from './stockLive.js';
-import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL } from './watchlist.js';
+import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists, allSymbolsIn, isSection } from './watchlist.js';
 import * as store from './store.js';
 
 registerLocale(zhHant);
+// 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
+installSelectionMarks(() => (typeof ws === 'undefined' ? null : ws.chart));
 
 // ---------------------------------------------------------------- 代號
 // 代號清單跟 Python 抓資料腳本共用 symbols.json
@@ -29,6 +32,8 @@ const SYMBOLS = symbolList.map((s) => ({
   name: s.name_zh,
   market: s.market,
   source: s.source,
+  badge: s.badge, // 沒有 logo 時圖示徽章上的字（見 symbolIcon.js）
+  color: s.color,
   ...(MARKET[s.market] ?? MARKET.us),
 }));
 const byTicker = new Map(SYMBOLS.map((s) => [s.ticker, s]));
@@ -36,32 +41,36 @@ const tickerOf = (sym) => String(sym ?? '').split(':').pop();
 const symbolOf = (vsym) => byTicker.get(tickerOf(vsym))?.symbol ?? null;
 
 // ---------------------------------------------------------------- 使用者設定
-// { watchlist: string[], workspace: <ws.getState() 去掉畫線>, known: string[] }
-// known：這個使用者「看過」的 symbols.json 代號。之後 symbols.json 新增的代號會自動加到自選清單最後面，
+// { watchlists: { active, lists: [{ id, name, items }] }, workspace: <ws.getState() 去掉畫線>, known: string[] }
+// （舊版只有一個清單 watchlist: string[]，讀進來時轉成 watchlists；存檔時也照樣寫一份 watchlist 給舊版網頁）
+// known：這個使用者「看過」的 symbols.json 代號。之後 symbols.json 新增的代號會自動加到第一個清單最後面，
 // 使用者自己刪掉的代號（還在 known 裡）不會被加回來。
 const ALL_SYMBOLS = SYMBOLS.map((s) => s.symbol);
 const LEGACY_KNOWN = ['BINANCE:BTCUSDT', '2330.TW']; // 還沒有 known 欄位時的 symbols.json 內容
-function withNewSymbols(s) {
-  const known = new Set(s.known ?? LEGACY_KNOWN);
-  const list = s.watchlist ?? [];
-  const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !list.includes(x));
-  return { next: { ...s, watchlist: [...list, ...added], known: ALL_SYMBOLS }, added: added.length > 0 };
+
+/** 把任何版本的設定整理成目前的格式，並把 symbols.json 新增的代號加進第一個清單 */
+function normalizeSettings(s) {
+  const watchlists = structuredClone(migrateWatchlists(s?.watchlists, s?.watchlist ?? ALL_SYMBOLS));
+  const known = new Set(s?.known ?? LEGACY_KNOWN);
+  const inLists = new Set(allSymbolsIn(watchlists));
+  const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !inLists.has(x));
+  watchlists.lists[0].items.push(...added);
+  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS }, added: added.length > 0 };
 }
 
-let settings = store.loadSettingsLocal() ?? { watchlist: ALL_SYMBOLS, workspace: null, known: ALL_SYMBOLS };
-settings = { watchlist: ALL_SYMBOLS, workspace: null, ...settings };
-delete settings.updated_at;
+let settings;
 let applying = 0; // 套用設定中，不要回頭存檔
 
 function persistSettings() {
   if (applying) return;
-  store.saveSettings({ watchlist: settings.watchlist, workspace: settings.workspace, known: settings.known });
+  const legacy = settings.watchlists.lists[0].items.filter((x) => !isSection(x));
+  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known });
 }
 
 {
-  const { next, added } = withNewSymbols(settings);
+  const { next, added } = normalizeSettings(store.loadSettingsLocal());
   settings = next;
-  if (added) persistSettings();
+  if (added || !store.loadSettingsLocal()?.watchlists) persistSettings();
 }
 
 function stripState(state) {
@@ -88,8 +97,8 @@ for (const s of SYMBOLS.filter((x) => x.source === 'yahoo')) {
 // ---------------------------------------------------------------- 外掛：自選清單
 registerWatchlist({
   symbols: SYMBOLS,
-  getList: () => settings.watchlist,
-  setList: (list) => { settings.watchlist = list; persistSettings(); },
+  getState: () => settings.watchlists,
+  setState: (st) => { settings.watchlists = st; persistSettings(); },
   loadSummary: () => fetch('./data/_summary.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).then((s) => ({ ...s, ...live })),
   onLive: (f) => { liveListeners.add(f); return () => liveListeners.delete(f); },
 });
@@ -184,7 +193,8 @@ registerWidgetAttachment({
 });
 
 // ---------------------------------------------------------------- 圖表
-const startTicker = tickerOf(settings.workspace?.charts?.[0]?.symbol) || tickerOf(settings.watchlist[0]) || SYMBOLS[0].ticker;
+const firstListed = settings.watchlists.lists.find((l) => l.id === settings.watchlists.active)?.items.find((x) => !isSection(x));
+const startTicker = tickerOf(settings.workspace?.charts?.[0]?.symbol) || tickerOf(firstListed) || SYMBOLS[0].ticker;
 const provider = new LocalJsonProvider(SYMBOLS);
 
 const ws = new VelaWorkspace('#chart', {
@@ -212,6 +222,7 @@ const ws = new VelaWorkspace('#chart', {
   },
 });
 window.ws = ws; // 方便在 DevTools 除錯
+wrapIndicators(); // Vela 建立圖表時才註冊內建指標（RSI、MACD…），這時候才能替它們加上選取標記
 
 const chart = () => ws.chart;
 
@@ -406,9 +417,7 @@ function importJson() {
       const data = JSON.parse(await file.text());
       if (!confirm('匯入會覆蓋檔案裡那些代號目前的畫線和設定，確定嗎？')) return;
       const n = store.importAll(data);
-      settings = { watchlist: settings.watchlist, workspace: settings.workspace, known: settings.known, ...(store.loadSettingsLocal() ?? {}) };
-      delete settings.updated_at;
-      settings = withNewSymbols(settings).next;
+      settings = normalizeSettings({ ...settings, ...(store.loadSettingsLocal() ?? {}) }).next;
       if (settings.workspace) applyWorkspace(settings.workspace);
       refreshWatchlist();
       await loadDrawingsFor(symbolOf(chart().market?.symbol));
@@ -484,8 +493,9 @@ ws.chart.ready().then(async () => {
 
   const applyRemoteSettings = (remote) => {
     const changed = JSON.stringify(remote.workspace) !== JSON.stringify(settings.workspace);
-    const merged = withNewSymbols({
-      watchlist: remote.watchlist ?? settings.watchlist,
+    const merged = normalizeSettings({
+      watchlists: remote.watchlists ?? (remote.watchlist ? null : settings.watchlists),
+      watchlist: remote.watchlist,
       workspace: remote.workspace ?? settings.workspace,
       known: remote.known,
     });
