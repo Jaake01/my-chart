@@ -19,6 +19,9 @@ const MARKET = {
   tw: { type: 'stock', timezone: 'Asia/Taipei', volumeDivisor: 1000 }, // 台股成交量顯示成「張」
   us: { type: 'stock', timezone: 'America/New_York' },
   index: { type: 'index', timezone: 'America/New_York' },
+  twindex: { type: 'index', timezone: 'Asia/Taipei' }, // 台股指數：不換算成「張」
+  fx: { type: 'forex', timezone: 'Etc/UTC' }, // 匯率、美元指數（Yahoo 沒有成交量）
+  macro: { type: 'index', timezone: 'America/New_York' }, // 殖利率、VIX、期貨
 };
 const SYMBOLS = symbolList.map((s) => ({
   ticker: s.symbol.split(':').pop(),
@@ -252,7 +255,7 @@ function formatPrice(v, ctx) {
   if (!Number.isFinite(v) || ctx.mode !== 'price') return ctx.fallback();
   const sym = byTicker.get(tickerOf(ws?.chart?.market?.symbol));
   // 整數（例如成交量、整數價位）不顯示 .00
-  const d = Number.isInteger(v) ? 0 : sym?.market === 'tw' ? twDecimals(v) : ctx.decimals;
+  const d = Number.isInteger(v) ? 0 : sym?.market === 'tw' ? twDecimals(v) : sym?.market === 'fx' ? 3 : ctx.decimals;
   return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
