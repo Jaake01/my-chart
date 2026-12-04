@@ -42,6 +42,9 @@ export const allSymbolsIn = (state) => [...new Set(state.lists.flatMap((l) => l.
 const CSS = `
 .mc-wl{display:flex;flex-direction:column;height:100%;min-height:0;font:13px/1.3 -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#d1d4dc;position:relative}
 .mc-wl button{font:inherit;color:inherit}
+.mc-wl-slot{flex:1;min-width:0;display:flex;align-items:center;font:13px/1.3 -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#d1d4dc}
+.mc-wl-slot button{font:inherit;color:inherit}
+.mc-wl-slot .mc-wl-head{flex:1;min-width:0;padding:0 0 0 6px;border-bottom:0}
 .mc-wl-head{display:flex;align-items:center;gap:2px;padding:6px 6px 6px 10px;border-bottom:1px solid #2a2e39}
 .mc-wl-title{flex:1;min-width:0;display:flex;align-items:center;gap:4px;background:none;border:0;padding:4px 6px;margin-left:-6px;border-radius:4px;cursor:pointer;font-weight:600;font-size:14px;text-align:left}
 .mc-wl-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -190,12 +193,18 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
     resizable: true,
     minWidth: 240,
     maxWidth: 520,
-    mount(ctx, body) {
+    mount(ctx, body, header) {
       const style = document.createElement('style');
       style.textContent = CSS;
       const root = document.createElement('div');
       root.className = 'mc-wl';
       body.append(style, root);
+      // 清單名稱 ▾ ／＋／⋯ 放進 Vela 的標題列，取代固定的「自選清單」標題（不然會出現兩次）
+      const slot = header?.slot ?? null;
+      if (slot) {
+        header.setTitle('');
+        slot.classList.add('mc-wl-slot');
+      }
       let summary = {};
       const cells = new Map(); // 代號 → { price, pct }，即時報價只更新這兩格
       let chart = null;
@@ -406,7 +415,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
             const b = document.createElement('b');
             b.textContent = s.ticker;
             const sm = document.createElement('small');
-            sm.textContent = s.name;
+            sm.textContent = s.name === s.ticker ? s.symbol : s.name; // 用中文名當代號的，小字改放原代號
             name.append(b, sm);
             const mk = document.createElement('span');
             mk.className = 'mk';
@@ -481,7 +490,13 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
 
         const bodyEl = document.createElement('div');
         bodyEl.className = 'mc-wl-body';
-        root.append(head, cols, bodyEl);
+        if (slot) {
+          slot.textContent = '';
+          slot.append(head);
+          root.append(cols, bodyEl);
+        } else {
+          root.append(head, cols, bodyEl);
+        }
 
         const items = lst.items;
         if (!items.some((x) => !isSection(x) && bySymbol.has(x)) && !items.some(isSection)) {
