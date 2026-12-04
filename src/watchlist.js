@@ -95,7 +95,7 @@ const CSS = `
 .mc-wl-find-row .ok{color:#2962ff;text-align:center;font-weight:700}
 `;
 
-const MARKET_NAME = { crypto: '加密貨幣', us: '美股', tw: '台股', index: '指數' };
+const MARKET_NAME = { crypto: '加密貨幣', us: '美股', tw: '台股', index: '指數', twindex: '指數', fx: '匯率', macro: '總經' };
 
 const fmtPrice = (v) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: v >= 1 ? 2 : 6 });

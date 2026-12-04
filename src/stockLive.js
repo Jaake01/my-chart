@@ -6,9 +6,19 @@ import { STOCK_LIVE_URL, STOCK_POLL_SECONDS } from './live-config.js';
 
 export const stockLiveEnabled = () => Boolean(STOCK_LIVE_URL);
 
+const BATCH = 30; // worker/stock-live.js 的 MAX_SYMBOLS
+
 /** 一次抓多檔。回傳 { [symbol]: { bars:[{t,o,h,l,c,v}], time } }，失敗的代號不會出現 */
 export async function fetchStockBars(symbols) {
   if (!STOCK_LIVE_URL || symbols.length === 0) return {};
+  if (symbols.length > BATCH) {
+    const parts = [];
+    for (let i = 0; i < symbols.length; i += BATCH) parts.push(symbols.slice(i, i + BATCH));
+    const results = await Promise.allSettled(parts.map(fetchStockBars));
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    if (ok.length === 0) throw results[0].reason;
+    return Object.assign({}, ...ok.map((r) => r.value));
+  }
   const url = `${STOCK_LIVE_URL.replace(/\/$/, '')}/?symbols=${symbols.map(encodeURIComponent).join(',')}`;
   const r = await fetch(url, { cache: 'no-store' });
   if (!r.ok) throw new Error(`股票即時報價 HTTP ${r.status}`);
