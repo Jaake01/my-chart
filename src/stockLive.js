@@ -6,7 +6,10 @@ import { STOCK_LIVE_URL, STOCK_POLL_SECONDS } from './live-config.js';
 
 export const stockLiveEnabled = () => Boolean(STOCK_LIVE_URL);
 
-const BATCH = 30; // worker/stock-live.js 的 MAX_SYMBOLS
+// 一次最多問幾檔。Cloudflare 免費方案每次 Worker 呼叫最多 50 個子請求，
+// 每檔要「查快取＋抓 Yahoo（失敗再換一台）＋寫快取」最多 4 個，所以一批 10 檔。
+// 以前設 30，超過的代號會拿到 Too many subrequests 錯誤，價格停在靜態資料。
+const BATCH = 10; // 不能超過 worker/stock-live.js 的 MAX_SYMBOLS
 
 /** 一次抓多檔。回傳 { [symbol]: { bars:[{t,o,h,l,c,v}], time } }，失敗的代號不會出現 */
 export async function fetchStockBars(symbols) {
