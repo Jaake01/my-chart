@@ -2,7 +2,7 @@
 //
 // - 可以有多個清單：上方清單名稱 ▾ 切換、新增、重新命名、複製、刪除
 // - 清單裡可以插入「區段」當分類標題（例如「加密貨幣」「AI 概念」），點標題收合
-// - 每列：圖示、代號、中文名、最新價、漲跌%；列高比較矮，一次看得到比較多檔
+// - 每列：圖示、代號、最新價、漲跌%（中文名在滑鼠提示裡）；列高比較矮，一次看得到比較多檔
 // - 拖曳排序（代號和區段都可以拖）；滑過去按 ✕ 移除；右鍵有更多功能
 // - 右上「＋」搜尋 symbols.json 裡的代號加入
 //
@@ -531,9 +531,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           name.className = 'mc-wl-sym';
           const b = document.createElement('b');
           b.textContent = info.ticker;
-          const sm = document.createElement('small');
-          sm.textContent = info.name;
-          name.append(b, sm);
+          name.append(b); // 中文名只放在滑鼠提示（title），列上只顯示代號
           const price = document.createElement('div');
           price.className = 'mc-wl-num';
           const pct = document.createElement('div');
