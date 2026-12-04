@@ -101,7 +101,7 @@ python scripts/update_data.py
 
 ## 股票即時（Cloudflare Worker）
 
-瀏覽器不能直接讀 Yahoo Finance（沒開 CORS），所以要一個小小的雲端程式代抓。Cloudflare Worker 免費方案每天 10 萬次請求，一個人用綽綽有餘（每 15 秒一次、整天開著約 5,800 次）。
+瀏覽器不能直接讀 Yahoo Finance（沒開 CORS），所以要一個小小的雲端程式代抓。Cloudflare Worker 免費方案每天 10 萬次請求，一個人用綽綽有餘（網頁每 15 秒問一次，每次按 10 檔一批分開送；30 多檔、整天開著約 2 萬多次）。
 
 1. 到 https://dash.cloudflare.com/sign-up 註冊（免費，不用信用卡）。
 2. 左側 **Compute (Workers)** → **Workers & Pages** → **Create** → **Start with Hello World!** → 名稱填 `my-chart-live` → **Deploy**。

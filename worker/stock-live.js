@@ -18,7 +18,8 @@ const ALLOWED_ORIGINS = [
   /^http:\/\/192\.168\.\d+\.\d+(:\d+)?$/, // 手機在區網測試
 ];
 
-const MAX_SYMBOLS = 30;
+// 免費方案一次呼叫最多 50 個子請求，每檔最多用 4 個（快取讀、Yahoo×2、快取寫），所以上限 10 檔
+const MAX_SYMBOLS = 10;
 const CACHE_SECONDS = 10; // 同一檔 10 秒內只抓一次 Yahoo
 const SYMBOL_RE = /^[A-Za-z0-9^=.\-]{1,20}$/;
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
