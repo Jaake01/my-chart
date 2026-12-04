@@ -1,7 +1,7 @@
 // 圖上的物件（K 線、指標的線和柱子）跟 TradingView 一樣可以操作：
 //
 // - 滑鼠移到物件上 → 游標變手指
-// - 點一下 → 選取（自訂指標會在線上出現藍色小圓圈，圖例那一列也會標亮）
+// - 點一下 → 選取（線上、K 線上出現藍色小圓圈，指標的圖例那一列也會標亮；見 selection.js）
 // - 點兩下 → 打開它的設定（K 線 → 商品樣式設定；指標 → 指標設定）
 // - 右鍵 → 選單最上面多出「設定／隱藏／移除」
 // - 選取指標後按 Delete 移除、按 Esc 取消選取
@@ -11,7 +11,7 @@
 // 換算成像素後跟滑鼠的 y 比，距離 HIT_PX 以內就算指到。
 
 import { registerWidgetAction } from '@luxalgo/vela/plugin';
-import { seriesKind, setSelectedIndicator, SELECT_COLOR } from './indicators.js';
+import { seriesKind, setSelectedMark, SELECT_COLOR } from './selection.js';
 
 const HIT_PX = 6;
 const COLUMN_KINDS = new Set(['columns', 'histogram']);
@@ -140,7 +140,13 @@ export function setupInteraction({ chart, paneGeom, root }) {
     if (!canvas) return;
     const cur = canvas.style.cursor;
     if (cur !== '' && cur !== 'pointer') return; // 拖曳中、在座標軸或畫線上：保留 Vela 的游標
-    const hit = drawingsBusy() ? null : hitTest(ev);
+    // 畫線、圖示（旗子等）：Vela 選得到，但滑鼠移上去游標不會變，這裡補成手指
+    let onDrawing = false;
+    try {
+      const d = chart().drawings;
+      onDrawing = !d.getTool() && !d.getMode() && !!d.hovered();
+    } catch {}
+    const hit = onDrawing || (!drawingsBusy() && hitTest(ev));
     canvas.style.cursor = hit ? 'pointer' : '';
     markLegend(); // Vela 重畫圖例時會把標記洗掉，順手補上
   }
@@ -152,7 +158,7 @@ export function setupInteraction({ chart, paneGeom, root }) {
     const next = hit ? { kind: hit.kind, id: hit.id, paneId: hit.paneId } : null;
     if (same(next, selected)) return;
     selected = next;
-    setSelectedIndicator(selected?.kind === 'indicator' ? selected.id : null);
+    setSelectedMark(selected?.kind === 'indicator' ? selected.id : selected?.kind ?? null);
     if (selected) {
       try { chart().drawings.select(null); } catch {} // 跟畫線的選取互斥
     }

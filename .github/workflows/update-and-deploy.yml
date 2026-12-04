@@ -41,12 +41,17 @@ jobs:
         continue-on-error: true
         run: python scripts/update_data.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
 
+      # symbols.json 新增代號時補抓圖示（抓不到也不算失敗，網頁會用文字徽章）
+      - name: 抓商品圖示
+        continue-on-error: true
+        run: python scripts/fetch_logos.py
+
       - name: commit 並 push 資料
         if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data
+          git add data public/logos src/logos.json
           if git diff --cached --quiet; then
             echo "資料沒有變化"
           else
