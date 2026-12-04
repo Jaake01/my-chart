@@ -27,7 +27,9 @@ const MARKET = {
   macro: { type: 'index', timezone: 'America/New_York' }, // 殖利率、VIX、期貨
 };
 const SYMBOLS = symbolList.map((s) => ({
-  ticker: s.symbol.split(':').pop(),
+  // 圖表上顯示的就是 ticker，所以指數、匯率、利率、期貨用中文名（symbols.json 的 label）；
+  // 資料檔、Yahoo、Worker 仍用 symbol
+  ticker: s.label ?? s.symbol.split(':').pop(),
   symbol: s.symbol,
   name: s.name_zh,
   market: s.market,
@@ -36,8 +38,11 @@ const SYMBOLS = symbolList.map((s) => ({
   color: s.color,
   ...(MARKET[s.market] ?? MARKET.us),
 }));
-const byTicker = new Map(SYMBOLS.map((s) => [s.ticker, s]));
+// 舊代號（TWD=X、^GSPC）也查得到，舊存檔裡的圖表代號才對得上
+const byTicker = new Map(SYMBOLS.flatMap((s) => [[s.symbol.split(':').pop(), s], [s.ticker, s]]));
 const tickerOf = (sym) => String(sym ?? '').split(':').pop();
+/** 任何寫法（新 ticker、舊代號、LOCAL:xxx）→ 目前的 ticker；不認得就原樣 */
+const canonTicker = (sym) => byTicker.get(tickerOf(sym))?.ticker ?? tickerOf(sym);
 const symbolOf = (vsym) => byTicker.get(tickerOf(vsym))?.symbol ?? null;
 
 // ---------------------------------------------------------------- 使用者設定
@@ -194,7 +199,7 @@ registerWidgetAttachment({
 
 // ---------------------------------------------------------------- 圖表
 const firstListed = settings.watchlists.lists.find((l) => l.id === settings.watchlists.active)?.items.find((x) => !isSection(x));
-const startTicker = tickerOf(settings.workspace?.charts?.[0]?.symbol) || tickerOf(firstListed) || SYMBOLS[0].ticker;
+const startTicker = canonTicker(settings.workspace?.charts?.[0]?.symbol) || canonTicker(firstListed) || SYMBOLS[0].ticker;
 const provider = new LocalJsonProvider(SYMBOLS);
 
 const ws = new VelaWorkspace('#chart', {
@@ -369,8 +374,24 @@ function onDrawingChange() {
 }
 
 // ---------------------------------------------------------------- 設定：套用與儲存
+/** 舊存檔的圖表代號（TWD=X）換成目前的 ticker（美元／台幣） */
+function migrateWorkspace(state) {
+  if (!state?.charts) return state;
+  return {
+    ...state,
+    charts: state.charts.map((c) => {
+      if (typeof c.symbol !== 'string') return c;
+      const t = canonTicker(c.symbol);
+      if (t === tickerOf(c.symbol)) return c;
+      const i = c.symbol.lastIndexOf(':');
+      return { ...c, symbol: i >= 0 ? c.symbol.slice(0, i + 1) + t : t };
+    }),
+  };
+}
+
 function applyWorkspace(state) {
   if (!state) return;
+  state = migrateWorkspace(state);
   applying++;
   try {
     ws.applyState(state);
