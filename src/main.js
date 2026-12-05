@@ -10,6 +10,8 @@ import { startLiveSummary } from './binanceLive.js';
 import { watchStock } from './stockLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists, allSymbolsIn, isSection } from './watchlist.js';
 import * as store from './store.js';
+import { registerFrvpBox } from './frvpBox.js';
+import { setupFavbar } from './favbar.js';
 
 registerLocale(zhHant);
 // 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
@@ -60,7 +62,7 @@ function normalizeSettings(s) {
   const inLists = new Set(allSymbolsIn(watchlists));
   const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !inLists.has(x));
   watchlists.lists[0].items.push(...added);
-  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS }, added: added.length > 0 };
+  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS, favTools: Array.isArray(s?.favTools) ? s.favTools : null }, added: added.length > 0 };
 }
 
 let settings;
@@ -69,7 +71,7 @@ let applying = 0; // 套用設定中，不要回頭存檔
 function persistSettings() {
   if (applying) return;
   const legacy = settings.watchlists.lists[0].items.filter((x) => !isSection(x));
-  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known });
+  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known, favTools: settings.favTools });
 }
 
 {
@@ -202,6 +204,8 @@ const firstListed = settings.watchlists.lists.find((l) => l.id === settings.watc
 const startTicker = canonTicker(settings.workspace?.charts?.[0]?.symbol) || canonTicker(firstListed) || SYMBOLS[0].ticker;
 const provider = new LocalJsonProvider(SYMBOLS);
 
+registerFrvpBox(() => ws.chart); // 固定範圍成交量分布的淺色底框（要在建立圖表前註冊）
+
 const ws = new VelaWorkspace('#chart', {
   layout: false,
   symbol: byTicker.has(startTicker) ? startTicker : SYMBOLS[0].ticker,
@@ -246,7 +250,9 @@ const LOOK = {
 
 function applyLook() {
   try { chart().renderer.applyConfig(LOOK); } catch (e) { console.warn('套用外觀失敗', e); }
-  try { ws.active.setWatermarkVisible(false); } catch {} // 拿掉畫面中間的大浮水印（左下 Vela 標記依授權保留）
+  try { ws.active.setWatermarkVisible(false); } catch {}
+  // 僅縮放價格圖表（跟 TradingView 同名選項）：自動縮放只看 K 棒，均線、畫線不會把上下範圍撐大、把 K 棒擠扁
+  try { chart().renderer.set('scalePriceOnly', true); } catch {} // 拿掉畫面中間的大浮水印（左下 Vela 標記依授權保留）
 }
 
 // 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
@@ -536,7 +542,8 @@ function setupVolumeProfileTool() {
   try {
     const cur = d.toolDefaults();
     if (!cur.fixedrangevp) d.setToolDefaults({ ...cur, fixedrangevp: FRVP_DEFAULTS });
-    d.setFavorite('fixedrangevp', true); // 加星號：左側工具列多一個按鈕，一點就能用
+    // 常用工具（☆）：Vela 的 persist 關掉了，所以清單自己存在使用者設定；第一次預設放成交量分布
+    d.setFavorites(settings.favTools ?? ['fixedrangevp']);
   } catch (e) {
     console.warn('設定成交量分布工具失敗', e);
   }
@@ -558,6 +565,15 @@ ws.chart.ready().then(async () => {
   applyLook();
   try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F', fixedrangevp: 'Alt+B' }); } catch {}
   setupVolumeProfileTool();
+  // 常用工具列（可拖曳）：左側工具選單按 ☆ 的工具會出現在這裡
+  setupFavbar({
+    chart,
+    onChange: (favs) => {
+      if (JSON.stringify(favs) === JSON.stringify(settings.favTools)) return;
+      settings.favTools = favs;
+      persistSettings();
+    },
+  });
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
@@ -598,9 +614,11 @@ ws.chart.ready().then(async () => {
       watchlist: remote.watchlist,
       workspace: remote.workspace ?? settings.workspace,
       known: remote.known,
+      favTools: remote.favTools ?? settings.favTools,
     });
     settings = merged.next;
     if (changed && settings.workspace) applyWorkspace(settings.workspace);
+    if (settings.favTools) try { chart().drawings.setFavorites(settings.favTools); } catch {}
     if (merged.added) persistSettings();
     refreshWatchlist();
   };
