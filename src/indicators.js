@@ -175,3 +175,89 @@ registerNativeIndicator({
     return { series };
   }),
 });
+
+// ---------------------------------------------------------------- BTC 持有者成本（整體／短期／長期）
+// 資料由 scripts/update_onchain.py 每天抓 Bitview，存在 data/onchain/BTC_cost_basis.json。
+// 只在 BTC 的圖上畫；其他代號加了也不會出現線。
+export const COST_TYPE = 'my.costbasis';
+const COST_LINES = [
+  { key: 'realized', name: '整體持有成本', color: '#ffb300' },
+  { key: 'sth', name: '短期持有者成本', color: '#ef5350' },
+  { key: 'lth', name: '長期持有者成本', color: '#42a5f5' },
+];
+const costSchema = COST_LINES.flatMap((d) => [
+  bool(`show_${d.key}`, `顯示${d.name}`, true),
+  color(`color_${d.key}`, `${d.name}顏色`, d.color),
+]);
+
+let costData = null;
+function loadCost() {
+  costData ??= fetch('./data/onchain/BTC_cost_basis.json', { cache: 'no-cache' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => (d?.rows?.length ? d.rows : null))
+    .catch(() => null);
+  return costData;
+}
+
+/** 每根 K 棒取「這根 K 棒最後一天」的值（週 K、月 K 取期末；日內 K 取當天） */
+function costValues(bars, rows, key) {
+  const out = new Array(bars.length).fill(null);
+  let j = -1;
+  for (let i = 0; i < bars.length; i++) {
+    const end = i + 1 < bars.length ? bars[i + 1].time - 1 : Infinity;
+    while (j + 1 < rows.length && rows[j + 1].t <= end) j++;
+    // 資料跟 K 棒差太多天（例如資料還沒更新到）就不畫，避免拉出一條假的水平線
+    if (j >= 0 && rows[j][key] != null && bars[i].time - rows[j].t < 40 * 86_400_000) out[i] = rows[j][key];
+  }
+  return out;
+}
+
+registerNativeIndicator({
+  type: COST_TYPE,
+  title: 'BTC 持有者成本（整體／短期／長期）',
+  shortTitle: '持有者成本',
+  paneHint: 'price',
+  overlay: true,
+  inputsSchema: () => costSchema,
+  defaultInputs: () => Object.fromEntries(costSchema.map((s) => [s.key, s.defval])),
+  create: () => {
+    let ctx = null;
+    let inputs = {};
+    let rows = null;
+    let paused = false;
+    // 資料載入前不 emit：Vela 第一次 emit 時決定有哪些線，之後的 emit 只更新那些線
+    const run = () => {
+      if (!ctx || paused || !rows) return;
+      const bars = ctx.bars();
+      const series = [];
+      if (/BTC/i.test(ctx.symbol)) {
+        for (const d of COST_LINES) {
+          if (inputs[`show_${d.key}`] === false) continue;
+          series.push({
+            id: `${ctx.id}-${d.key}`,
+            title: d.name,
+            paneId: '',
+            kind: 'line',
+            points: points(bars, costValues(bars, rows, d.key)),
+            style: { color: inputs[`color_${d.key}`] || d.color, width: 2, lineStyle: 'solid' },
+          });
+        }
+      }
+      ctx.emit({ series });
+    };
+    return {
+      start(c, i) {
+        ctx = c;
+        inputs = i;
+        paused = false;
+        loadCost().then((r) => { rows = r ?? []; run(); });
+      },
+      onBars: run,
+      onViewport() {},
+      setInputs(i) { inputs = i; run(); },
+      suspend() { paused = true; },
+      resume() { paused = false; run(); },
+      stop() { ctx = null; },
+    };
+  },
+});
