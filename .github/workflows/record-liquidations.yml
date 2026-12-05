@@ -1,0 +1,47 @@
+name: record-liquidations
+
+# OKX 的清算紀錄只保留大約 24 小時，所以每小時抓一次存進 data/futures/okx_BTCUSDT_liq/。
+# 只 commit 資料、不部署網頁（下次 update-and-deploy 時一起上線）。
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/update_futures.py
+      - .github/workflows/record-liquidations.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: record-liquidations-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 抓 OKX 清算
+        run: python scripts/update_futures.py liq ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
+      - name: commit 並 push
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/futures
+          if git diff --cached --quiet; then echo "沒有變化"; exit 0; fi
+          git commit -m "清算紀錄 $(date -u +%Y-%m-%dT%H:%MZ)"
+          # 跟 update-and-deploy 同時 push 時會被拒絕，重試幾次
+          for i in 1 2 3 4; do
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep $((i * 10))
+          done
+          exit 1

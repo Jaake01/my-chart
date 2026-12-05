@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       data_ok: ${{ steps.fetch.outcome == 'success' }}
-      onchain_ok: ${{ steps.onchain.outcome == 'success' }}
+      onchain_ok: ${{ steps.onchain.outcome == 'success' && steps.oi.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +48,12 @@ jobs:
         continue-on-error: true
         run: python scripts/update_onchain.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
 
+      # 幣安 BTC 永續合約未平倉量 → data/futures/（每日檔，會晚一天）
+      - name: 抓未平倉量
+        id: oi
+        continue-on-error: true
+        run: python scripts/update_futures.py oi ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
       # symbols.json 新增代號時補抓圖示（抓不到也不算失敗，網頁會用文字徽章）
       - name: 抓商品圖示
         continue-on-error: true
@@ -63,8 +69,12 @@ jobs:
             echo "資料沒有變化"
           else
             git commit -m "資料更新 $(date -u +%Y-%m-%dT%H:%MZ)"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            # 每小時的清算紀錄也會 push，撞到時重試
+            for i in 1 2 3 4; do
+              git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break
+              [ "$i" = 4 ] && exit 1
+              sleep $((i * 10))
+            done
           fi
 
       - uses: actions/setup-node@v4
@@ -104,6 +114,6 @@ jobs:
       - name: 鏈上資料抓取失敗也讓 run 變紅
         if: always() && needs.update.outputs.onchain_ok != 'true'
         run: |
-          echo "::error::鏈上資料（BTC 持有者成本）抓取失敗，請看 update job 的「抓鏈上資料」步驟（已保留舊資料）"
+          echo "::error::鏈上／合約資料抓取失敗，請看 update job 的「抓鏈上資料」「抓未平倉量」步驟（已保留舊資料）"
           exit 1
       - run: echo "全部完成"

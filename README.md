@@ -73,6 +73,12 @@ npm run dev
   - 每次只重抓最後 7 天，更早的保留已記錄的值，所以這份檔案就是自己的歷史紀錄，可以直接拿來回測
   - 本機更新：`python scripts/update_onchain.py`（`--full` 全部重抓、`--dry-run` 只抓不寫檔）
 
+- 合約資料（之後做清算熱力圖、回測用，目前還沒畫在圖上）：
+  - `data/futures/binance_BTCUSDT_oi/<YYYY-MM>.json`：幣安 BTCUSDT 永續合約的未平倉量，每小時一筆，2020-09 起。欄位 `t, oi`（BTC）`, oi_usd, top_acct, top_pos, ls_acct`（大戶／全體多空比）`, taker`（主動買賣比）。來源是幣安官方每日公開檔 data.binance.vision，所以會晚一天。
+  - `data/futures/okx_BTCUSDT_liq/<YYYY-MM>.json`：OKX BTC-USDT 永續合約的強制平倉（清算），每小時一筆：`long_*` 是多單被清算、`short_*` 是空單被清算，各有筆數 `_n`、BTC 數量 `_btc`、美元金額 `_usd`。OKX 只保留大約 24 小時，所以從開始記錄那天起才有資料，由 `.github/workflows/record-liquidations.yml` 每小時抓一次。
+  - 幣安和 Bybit 的即時合約 API 會擋美國 IP（GitHub Actions 在美國），所以未平倉量用幣安的每日公開檔，清算用 OKX。
+  - 本機更新：`python scripts/update_futures.py oi`、`python scripts/update_futures.py liq`
+
 ### 新增代號
 
 1. 在 `symbols.json` 加一行，例如 `{ "symbol": "AAPL", "name_zh": "蘋果", "source": "yahoo", "market": "us" }`
