@@ -219,7 +219,15 @@ const ws = new VelaWorkspace('#chart', {
   volume: false, // 不用 Vela 疊在主圖的成交量，改用副圖的「成交量＋均量」
   persist: false, // 狀態由 store.js 存（localStorage ＋ Firestore）
   autofocus: true,
-  formatters: { price: (v, ctx) => formatPrice(v, ctx) },
+  formatters: {
+    price: (v, ctx) => formatPrice(v, ctx),
+    // 時間軸：跟 TradingView 一樣，1 月的刻度顯示年份（2026年），其他月份照舊（2月、3月…）
+    timeTick: (t, ctx) => {
+      if (ctx.unit !== 'month') return ctx.fallback();
+      const d = new Date(t + (ctx.offsetMs ?? 0));
+      return d.getUTCMonth() === 0 ? `${d.getUTCFullYear()}年` : ctx.fallback();
+    },
+  },
   priceAxis: { ticks: (ctx) => axisTicks(ctx) },
   providers: { local: () => provider },
   drawings: { clearOnSymbolChange: true }, // 畫線依代號分開
