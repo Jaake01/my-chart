@@ -252,14 +252,47 @@ function applyLook() {
 // 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
 const VIEW_BARS = { D: 150, W: 150, M: 120 };
 const TF_MS = { D: 86_400_000, W: 7 * 86_400_000, M: 30.44 * 86_400_000 };
-function frameView() {
+// 每個代號、每個週期各自記住縮放（畫面上的時間跨度），存在這台瀏覽器。
+// 手機和電腦螢幕寬度不同，舒服的縮放也不同，所以不同步到雲端。
+const ZOOM_KEY = 'my-chart:zoom';
+let zoomMemo = {};
+try { zoomMemo = JSON.parse(localStorage.getItem(ZOOM_KEY) || '{}') || {}; } catch {}
+const tfKeyOf = () => {
   const tf = String(chart().market?.timeframe ?? '1D').replace(/^1/, '');
-  const key = tf === 'W' ? 'W' : tf === 'M' ? 'M' : 'D';
+  return tf === 'W' ? 'W' : tf === 'M' ? 'M' : 'D';
+};
+const zoomKeyOf = () => `${tickerOf(chart().market?.symbol)}|${tfKeyOf()}`;
+let framedKey = null; // 目前畫面已經套用過縮放的「代號|週期」；換代號途中的 viewport 變化不要存
+let zoomTimer = null;
+function rememberZoom() {
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    const k = zoomKeyOf();
+    const r = chart().getVisibleRange();
+    if (k !== framedKey || !r || !(r.to > r.from)) return;
+    if (zoomMemo[k] === r.to - r.from) return;
+    zoomMemo[k] = r.to - r.from;
+    try { localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemo)); } catch {}
+  }, 600);
+}
+
+function frameView() {
+  const key = tfKeyOf();
   const r = chart().getVisibleRange();
   if (!r) return;
-  const span = VIEW_BARS[key] * TF_MS[key];
+  const zk = zoomKeyOf();
+  const saved = zoomMemo[zk];
   // 右邊留一點空白（約 8 根），跟 TradingView 一樣
-  chart().setVisibleRange({ from: r.to - span, to: r.to + 8 * TF_MS[key] });
+  const to = r.to + 8 * TF_MS[key];
+  const from = saved > 0 ? to - saved : r.to - VIEW_BARS[key] * TF_MS[key];
+  chart().setVisibleRange({ from, to });
+  if (saved > 0) {
+    // 右邊界可能被圖表往回收（不能超出最後一根太多），用實際的右邊界再對齊一次，縮放才不會每次少一點
+    const got = chart().getVisibleRange();
+    if (got && Math.abs(got.to - got.from - saved) > TF_MS[key] / 2) chart().setVisibleRange({ from: got.to - saved, to: got.to });
+  }
+  // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的縮放
+  setTimeout(() => { framedKey = zk; }, 0);
 }
 
 // 價格格式：加千分位；台股依股價決定小數位（跟升降單位一致：2330 顯示 2,310 而不是 2310.00）
@@ -490,7 +523,9 @@ ws.chart.ready().then(async () => {
   for (const ev of ['drawing:created', 'drawing:edited', 'drawing:removed', 'drawing:history', 'drawing:groups']) {
     chart().on(ev, onDrawingChange);
   }
+  chart().on('viewport:changed', rememberZoom);
   chart().on('market:changed', ({ symbol }) => {
+    framedKey = null;
     setTimeout(frameView, 0);
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
