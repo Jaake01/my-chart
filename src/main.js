@@ -1,7 +1,7 @@
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
-import { lastValues } from './indicators.js';
+import { lastValues, COST_TYPE } from './indicators.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
@@ -114,6 +114,7 @@ registerWatchlist({
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 registerIcon('mc-log', svg('<path d="M4 20V4M4 20h16"/><path d="M6 17c4-1 6-4 8-9 1-2 2-3 5-4"/>'));
 registerIcon('mc-magnet', svg('<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4"/><path d="M10 4v8a2 2 0 0 0 4 0V4"/>'));
+registerIcon('mc-cost', svg('<path d="M3 20h18"/><path d="M4 16c3-1 5-6 8-6s5 3 8 2"/><path d="M4 12c3-2 5-7 8-7s5 4 8 3" stroke-dasharray="2 2"/>'));
 registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
 registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
 registerIcon('mc-import', svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'));
@@ -154,6 +155,27 @@ registerWidgetAction({
     ctx.chart.drawings.setSnapMode(next);
     ctx.toast(`磁吸：${SNAP_NAME[next]}`);
   },
+});
+// BTC 持有者成本線（整體／短期／長期）：按一下疊到主圖，再按一下拿掉。顏色、個別開關在指標設定裡改。
+const costHandle = (c) => c.indicators().find((h) => h.nativeType === COST_TYPE);
+function toggleCost(c = chart()) {
+  const h = costHandle(c);
+  if (h) h.remove();
+  else {
+    c.addNativeIndicator(COST_TYPE);
+    if (drawingsSymbol && !/BTC/i.test(drawingsSymbol)) toast('持有者成本只有 BTC 的資料，切到 BTC 就會顯示');
+  }
+}
+registerWidgetAction({
+  id: 'mc.cost',
+  target: 'topbar',
+  label: 'BTC 持有者成本線：整體／短期／長期（Alt+C）',
+  icon: 'mc-cost',
+  iconOnly: true,
+  align: 'left',
+  mobile: 'menu',
+  active: (ctx) => !!costHandle(ctx.chart),
+  run: (ctx) => toggleCost(ctx.chart),
 });
 registerWidgetAction({
   id: 'mc.hide',
@@ -234,7 +256,7 @@ const ws = new VelaWorkspace('#chart', {
   upColor: '#089981', // 綠漲
   downColor: '#f23645', // 紅跌
   topbar: {
-    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'undo-redo'],
+    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.cost', 'undo-redo'],
     right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.account'],
   },
 });
@@ -358,6 +380,7 @@ function axisTicks(ctx) {
 const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); } };
 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
+ws.keymap.register({ id: 'mc.cost', keys: 'alt+c', label: 'BTC 持有者成本線', category: '指標', run: () => toggleCost() });
 ws.keymap.register({
   id: 'drawings.fib',
   keys: 'alt+f',
