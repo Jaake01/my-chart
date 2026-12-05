@@ -77,7 +77,7 @@ def get(url: str, retries: int = 4) -> bytes | None:
 
 def load_rows(folder: Path) -> dict[int, dict]:
     rows = {}
-    for f in sorted(folder.glob("*.json")):
+    for f in sorted(folder.glob("[0-9]*.json")):
         try:
             for r in json.loads(f.read_text(encoding="utf-8")).get("rows", []):
                 rows[r["t"]] = r
@@ -181,9 +181,31 @@ def update_oi(dry_run: bool) -> None:
     if got == 0 and (today - start).days > 3:
         raise RuntimeError(f"{start} 之後的每日檔都抓不到")
     n = 0 if dry_run else save_rows(OI_DIR, rows, {"source": "https://data.binance.vision（BTCUSDT 永續 metrics）", "unit": "oi=BTC, oi_usd=USD，每小時整點"}, months)
+    if not dry_run:
+        write_oi_compact(rows)
     last = rows[max(rows)]
     print(f"[OK]   幣安 BTC 未平倉量：{len(rows)} 小時，{fmt(min(rows))} ~ {fmt(last['t'])}，"
           f"最新 {last['oi']:,} BTC（${last['oi_usd']:,.0f}），本次抓 {got} 天、{missing} 天還沒有檔案，改了 {n} 個檔")
+
+
+OI_COMPACT = FUT_DIR / "binance_BTCUSDT_oi_compact.json"
+
+
+def write_oi_compact(rows: dict[int, dict]) -> None:
+    """給網頁的清算熱力圖用的精簡版：每小時一格的陣列（價格＝oi_usd / oi，缺的小時是 null）。"""
+    t0, t1 = min(rows), max(rows)
+    n = (t1 - t0) // HOUR_MS + 1
+    price: list = [None] * n
+    oi: list = [None] * n
+    for t, r in rows.items():
+        i = (t - t0) // HOUR_MS
+        if r.get("oi") and r.get("oi_usd"):
+            oi[i] = round(r["oi"], 1)
+            price[i] = round(r["oi_usd"] / r["oi"], 1)
+    doc = {"t0": t0, "step": HOUR_MS, "price": price, "oi": oi}
+    text = json.dumps(doc, separators=(",", ":"))
+    if not OI_COMPACT.exists() or OI_COMPACT.read_text(encoding="utf-8") != text:
+        OI_COMPACT.write_text(text, encoding="utf-8")
 
 
 # ---------------------------------------------------------------- OKX 清算
