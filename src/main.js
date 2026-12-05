@@ -511,6 +511,9 @@ async function account() {
 // ---------------------------------------------------------------- 啟動
 ws.chart.ready().then(async () => {
   chart().renderer.set('zoomAnchor', 'cursor'); // 滾輪以滑鼠位置為中心縮放
+  // 跟 TradingView 一樣：在圖上拖曳可以同時左右、上下移動（一拖就從自動縮放切成手動）。
+  // 雙擊右邊價格軸、或按鍵盤 0，回到自動縮放。
+  chart().renderer.set('freePan', true);
   chart().renderer.set('countdown', false); // 收盤後日線資料，不需要 K 棒倒數
   applyLook();
   try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F' }); } catch {}
