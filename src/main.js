@@ -299,6 +299,20 @@ function frameView() {
   }
   // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的縮放
   setTimeout(() => { framedKey = zk; }, 0);
+  fitThenFreeze();
+}
+
+// 價格軸預設不勾「自動」（跟使用者在 TradingView 的習慣一樣）：上下可以直接拖、左右拖時上下範圍不會跟著跳。
+// 但完全不自動的話，換代號（BTC 8 萬 → ETH 1,400）畫面會空掉，所以打開、換代號、換週期時
+// 先自動對好一次範圍，再把「自動」取消。之後想要自動：雙擊價格軸、點價格軸右下的 A，或按 0。
+let freezeTimer = null;
+function fitThenFreeze() {
+  clearTimeout(freezeTimer);
+  try { chart().renderer.set('autoScale', true); } catch {}
+  // 等自動縮放（含 80ms 的滑動動畫）對好範圍再固定
+  freezeTimer = setTimeout(() => {
+    try { chart().renderer.set('autoScale', false); } catch {}
+  }, 400);
 }
 
 // 價格格式：加千分位；台股依股價決定小數位（跟升降單位一致：2330 顯示 2,310 而不是 2310.00）
