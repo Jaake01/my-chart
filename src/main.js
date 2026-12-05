@@ -508,6 +508,46 @@ async function account() {
   }
 }
 
+// ---------------------------------------------------------------- 固定範圍成交量分布
+// Vela 內建的畫線工具 fixedrangevp：在圖上拖出一段時間（例如 10/1～10/30），統計這段 K 棒的成交量落在哪些價位，
+// 從範圍左邊往右畫橫條。跟其他畫線一樣可以選取、拖曳兩端、改設定、刪除，也跟著代號存檔。
+// Vela 預設的樣式很淡又窄，這裡改成跟 TradingView 類似：藍＝上漲量、黃＝下跌量，價值區（70% 成交量）較亮，
+// 紅線是 POC（成交量最大的價位），橫跨整個範圍。
+const FRVP_DEFAULTS = {
+  style: { lineWidth: 2 },
+  props: {
+    rows: 30,
+    widthPct: 30,
+    anchor: 'left',
+    valueAreaPct: 70,
+    upColor: '#2962ff59',
+    downColor: '#f9a82559',
+    vaUpColor: '#2962ffd9',
+    vaDownColor: '#f9a825d9',
+    showVah: false,
+    showVal: false,
+    showPoc: true,
+    pocColor: '#ff1744',
+    pocStyle: 'solid',
+  },
+};
+function setupVolumeProfileTool() {
+  const d = chart().drawings;
+  try {
+    const cur = d.toolDefaults();
+    if (!cur.fixedrangevp) d.setToolDefaults({ ...cur, fixedrangevp: FRVP_DEFAULTS });
+    d.setFavorite('fixedrangevp', true); // 加星號：左側工具列多一個按鈕，一點就能用
+  } catch (e) {
+    console.warn('設定成交量分布工具失敗', e);
+  }
+  try {
+    // Alt+P 已經是 Vela 的「百分比刻度」，所以用 Alt+B
+    ws.keymap.register({ id: 'mc.fixedrangevp', keys: 'alt+b', label: '固定範圍成交量分布', category: '畫線', run: () => chart().drawings.setTool('fixedrangevp') });
+  } catch (e) {
+    console.warn('設定成交量分布工具失敗', e);
+  }
+}
+
 // ---------------------------------------------------------------- 啟動
 ws.chart.ready().then(async () => {
   chart().renderer.set('zoomAnchor', 'cursor'); // 滾輪以滑鼠位置為中心縮放
@@ -516,7 +556,8 @@ ws.chart.ready().then(async () => {
   chart().renderer.set('freePan', true);
   chart().renderer.set('countdown', false); // 收盤後日線資料，不需要 K 棒倒數
   applyLook();
-  try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F' }); } catch {}
+  try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F', fixedrangevp: 'Alt+B' }); } catch {}
+  setupVolumeProfileTool();
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
