@@ -60,7 +60,7 @@ function normalizeSettings(s) {
   const inLists = new Set(allSymbolsIn(watchlists));
   const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !inLists.has(x));
   watchlists.lists[0].items.push(...added);
-  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS, features: s?.features ?? [] }, added: added.length > 0 };
+  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS }, added: added.length > 0 };
 }
 
 let settings;
@@ -69,7 +69,7 @@ let applying = 0; // 套用設定中，不要回頭存檔
 function persistSettings() {
   if (applying) return;
   const legacy = settings.watchlists.lists[0].items.filter((x) => !isSection(x));
-  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known, features: settings.features });
+  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known });
 }
 
 {
@@ -436,30 +436,6 @@ function applyWorkspace(state) {
   }
 }
 
-// 主圖右側的「可見範圍成交量分布」（Vela 內建的 vpvr）：只統計畫面上看得到的 K 棒，捲動、縮放時自動重算。
-// 顏色跟 TradingView 一樣：藍色是上漲 K 棒的量、黃色是下跌 K 棒的量；亮的部分是價值區（70% 成交量），框起來的那列是控制點（POC，成交量最大的價位）。
-const VPVR_INPUTS = { rows: 40, widthPct: 30, upColor: '#2962ff', downColor: '#fbc02d', showPoc: true, valueAreaPct: 70 };
-const addVpvr = () => chart().addNativeIndicator('vpvr', { inputs: VPVR_INPUTS });
-
-/**
- * 之後新增的預設指標：已經有存檔的使用者也自動加一次。
- * 加過的記在 settings.features，使用者自己移除之後就不會再加回來。
- */
-const NEW_DEFAULTS = [['vpvr', addVpvr]];
-function addNewDefaults() {
-  const todo = NEW_DEFAULTS.filter(([id]) => !settings.features.includes(id));
-  if (!todo.length) return;
-  for (const [id, add] of todo) {
-    try { add(); } catch (e) { console.warn('加入預設指標失敗', id, e); }
-    settings.features.push(id);
-  }
-  // applyWorkspace 之後 1.5 秒內的 state:changed 會被忽略，等它過了再存
-  setTimeout(() => {
-    settings.workspace = stripState(ws.getState());
-    persistSettings();
-  }, 1600);
-}
-
 function addDefaultIndicators() {
   // 副圖由上到下：成交量＋均量、RSI(14)、MACD(12,26,9)。主圖預設不疊指標（MA 從指標選單打開）。
   chart().addNativeIndicator('my.volume');
@@ -544,7 +520,6 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
-  addNewDefaults();
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
 
@@ -582,11 +557,9 @@ ws.chart.ready().then(async () => {
       watchlist: remote.watchlist,
       workspace: remote.workspace ?? settings.workspace,
       known: remote.known,
-      features: remote.features ?? [], // 舊版存的沒有 features：下面 addNewDefaults 會補上（vpvr 只能有一個，已經有就不會重複）
     });
     settings = merged.next;
     if (changed && settings.workspace) applyWorkspace(settings.workspace);
-    addNewDefaults();
     if (merged.added) persistSettings();
     refreshWatchlist();
   };
