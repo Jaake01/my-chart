@@ -290,50 +290,103 @@ registerRendererLayer({
         for (let r = Math.max(0, pr); r < nRows; r++) if (longR[r] > 0) lastL = r;
         for (let r = Math.min(nRows - 1, pr); r >= 0; r--) if (shortR[r] > 0) lastS = r;
 
+        const FONT = '-apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
+        const left = right - zoneW;
+        const yOfRow = (r) => top + r * ROW + ROW / 2;
+
+        // 底框：把清算地圖這一區框起來，跟後面的 K 線、格線分開
+        const pad = 26;
+        const boxTop = Math.max(top + 2, top + lastS * ROW - pad);
+        const boxBot = Math.min(top + H - 2, top + (lastL + 1) * ROW + 8);
+        const boxL = left - 10;
+        g.fillStyle = 'rgba(19,23,34,.86)';
+        g.strokeStyle = '#363a45';
+        g.lineWidth = 1;
+        g.beginPath();
+        g.roundRect?.(boxL, boxTop, right - boxL, boxBot - boxTop, 6) ?? g.rect(boxL, boxTop, right - boxL, boxBot - boxTop);
+        g.fill();
+        g.stroke();
+
+        // 累計量的刻度（框的上緣）：右邊是 0，往左越多
+        if (data.showCum) {
+          const ticks = 4;
+          g.font = `10px ${FONT}`;
+          g.textBaseline = 'top';
+          g.textAlign = 'center';
+          for (let i = 1; i <= ticks; i++) {
+            const x = right - (zoneW * i) / ticks;
+            g.strokeStyle = 'rgba(120,123,134,.18)';
+            g.beginPath(); g.moveTo(Math.round(x) + 0.5, boxTop + 16); g.lineTo(Math.round(x) + 0.5, boxBot - 2); g.stroke();
+            g.fillStyle = '#787b86';
+            g.fillText(fmtUsd((maxCum * i) / ticks), x, boxTop + 4);
+          }
+        }
+
         // 橫條：從右邊往左長
         for (let r = 0; r < nRows; r++) {
           const y = top + r * ROW;
           if (longR[r] > 0) {
             const w = (longR[r] / maxBar) * zoneW;
-            g.fillStyle = 'rgba(242,54,69,.55)';
+            g.fillStyle = 'rgba(242,54,69,.8)';
             g.fillRect(right - w, y, w, ROW - 1);
           }
           if (shortR[r] > 0) {
             const w = (shortR[r] / maxBar) * zoneW;
-            g.fillStyle = 'rgba(34,171,148,.55)';
+            g.fillStyle = 'rgba(34,171,148,.8)';
             g.fillRect(right - w, y, w, ROW - 1);
           }
         }
-        // 累計線
+
+        // 累計線＋底下塗色：一眼看出多單、空單的總量差多少
         if (data.showCum) {
-          const line = (cum, from, to, step, color) => {
+          const curve = (cum, from, to, step, color, fill) => {
+            const pts = [];
+            for (let r = from; step > 0 ? r <= to : r >= to; r += step) pts.push([right - (cum[r] / maxCum) * zoneW, yOfRow(r)]);
+            if (!pts.length) return;
             g.beginPath();
-            let started = false;
-            for (let r = from; step > 0 ? r < to : r > to; r += step) {
-              const x = right - (cum[r] / maxCum) * zoneW;
-              const y = top + r * ROW + ROW / 2;
-              if (!started) { g.moveTo(right, y); started = true; }
-              g.lineTo(x, y);
-            }
+            g.moveTo(right, pts[0][1]);
+            for (const [x, y] of pts) g.lineTo(x, y);
+            g.lineTo(right, pts.at(-1)[1]);
+            g.closePath();
+            g.fillStyle = fill;
+            g.fill();
+            g.beginPath();
+            g.moveTo(right, pts[0][1]);
+            for (const [x, y] of pts) g.lineTo(x, y);
             g.strokeStyle = color;
-            g.lineWidth = 1.5;
+            g.lineWidth = 2;
             g.stroke();
+            return pts.at(-1);
           };
-          // 累計線只畫到最遠的那一條為止（再往外累計不會再增加，不用畫一條直線拉到底）
-          line(cumL, Math.max(0, pr), Math.min(nRows, lastL + 1), 1, RED);
-          line(cumS, Math.min(nRows - 1, pr), Math.max(-1, lastS - 1), -1, GREEN);
-          // 兩條累計線的終點標上總量
-          g.font = '10px -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
-          g.textAlign = 'right';
-          g.textBaseline = 'middle';
-          const tag = (cum, r, color) => {
-            if (!(cum[r] > 0)) return;
+          const endL = lastL > pr ? curve(cumL, Math.max(0, pr), Math.min(nRows - 1, lastL), 1, '#ff5c69', 'rgba(242,54,69,.16)') : null;
+          const endS = lastS < pr ? curve(cumS, Math.min(nRows - 1, pr), Math.max(0, lastS), -1, '#2ed3b2', 'rgba(34,171,148,.16)') : null;
+          // 線尾的總量標籤（有底色，比較好讀）
+          const pill = (pt, text, color, above) => {
+            if (!pt) return;
+            g.font = `bold 11px ${FONT}`;
+            const w = g.measureText(text).width + 12;
+            // 放在線尾的左邊；左邊放不下就放到框外面（框的左邊）
+            const x = pt[0] - w - 6;
+            const y = Math.max(top + 2, Math.min(top + H - 18, pt[1] - 8 + (above ? -2 : 2)));
             g.fillStyle = color;
-            g.fillText(`累計 ${fmtUsd(cum[r])}`, right - (cum[r] / maxCum) * zoneW - 4, top + r * ROW + ROW / 2);
+            g.beginPath();
+            g.roundRect?.(x, y, w, 16, 3) ?? g.rect(x, y, w, 16);
+            g.fill();
+            g.fillStyle = '#fff';
+            g.textAlign = 'left';
+            g.textBaseline = 'middle';
+            g.fillText(text, x + 6, y + 8.5);
           };
-          if (lastL >= 0 && lastL < nRows) tag(cumL, lastL, RED);
-          if (lastS >= 0 && lastS < nRows) tag(cumS, lastS, GREEN);
+          pill(endS, `空單累計 ${fmtUsd(cumS[Math.max(0, lastS)])}`, 'rgba(34,171,148,.95)', true);
+          pill(endL, `多單累計 ${fmtUsd(cumL[Math.min(nRows - 1, lastL)])}`, 'rgba(242,54,69,.95)', false);
         }
+
+        // 現價那一條
+        g.strokeStyle = 'rgba(41,98,255,.9)';
+        g.setLineDash([4, 3]);
+        g.lineWidth = 1;
+        g.beginPath(); g.moveTo(boxL, Math.round(yPrice) + 0.5); g.lineTo(right, Math.round(yPrice) + 0.5); g.stroke();
+        g.setLineDash([]);
 
         // 滑鼠在這一區時，顯示那一條的金額和累計
         const hr = cursor ? Math.floor((cursor.y - top) / ROW) : -1;
@@ -382,6 +435,10 @@ const CSS = `
 .mc-liqbar-x:hover { color: #fff; }
 .mc-liqbar-sum b { color: #fff; font-weight: 600; }
 .mc-liqbar-sum .up { color: #22ab94; } .mc-liqbar-sum .dn { color: #f23645; }
+.mc-liqbar-tot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-top: 2px; }
+.mc-liqbar-tot .dn { color: #f23645; } .mc-liqbar-tot .up { color: #22ab94; }
+.mc-liqbar-ratio { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a2e39; }
+.mc-liqbar-ratio i { display: block; height: 100%; }
 `;
 const POS_KEY = 'my-chart:liqbar';
 
@@ -397,10 +454,16 @@ export function setupLiqmapBar({ chart, anchor }) {
   bar.className = 'mc-liqbar';
   bar.innerHTML = `
     <div class="mc-liqbar-row"><span class="mc-liqbar-title">清算地圖（估計）</span></div>
-    <div class="mc-liqbar-sum"></div>`;
+    <div class="mc-liqbar-sum"></div>
+    <div class="mc-liqbar-tot"><span class="dn"></span><span class="up"></span></div>
+    <div class="mc-liqbar-ratio"><i style="background:#f23645"></i><i style="background:#22ab94"></i></div>`;
   const row = bar.querySelector('.mc-liqbar-row');
   const title = bar.querySelector('.mc-liqbar-title');
   const sum = bar.querySelector('.mc-liqbar-sum');
+  const [totL, totS] = bar.querySelectorAll('.mc-liqbar-tot span');
+  const [ratL, ratS] = bar.querySelectorAll('.mc-liqbar-ratio i');
+  const tot = bar.querySelector('.mc-liqbar-tot');
+  const ratio = bar.querySelector('.mc-liqbar-ratio');
   const handle = () => chart().indicators().find((h) => h.nativeType === LIQMAP_TYPE);
   const seg = (key, opts) => {
     const box = document.createElement('div');
@@ -467,6 +530,9 @@ export function setupLiqmapBar({ chart, anchor }) {
     if (!show) return;
     const inp = handle()?.inputValues() ?? {};
     for (const b of bar.querySelectorAll('.mc-liqbar-seg button')) b.setAttribute('aria-pressed', String(inp[b.dataset.key] === b.textContent));
+    const hasData = !!v?.levels?.length && !v.notBtc;
+    tot.style.display = hasData ? '' : 'none';
+    ratio.style.display = hasData ? '' : 'none';
     if (!v) sum.textContent = '讀取中…';
     else if (v.notBtc) sum.textContent = '只有 BTC 有清算資料，切到 BTC 就會顯示';
     else if (!v.levels?.length) sum.textContent = v.error ? `讀取資料失敗：${v.error}` : '讀取中…';
@@ -474,6 +540,20 @@ export function setupLiqmapBar({ chart, anchor }) {
       const up2 = v.levels.reduce((a, l) => a + (l.p > v.price && l.p <= v.price * 1.02 ? l.short : 0), 0);
       const dn2 = v.levels.reduce((a, l) => a + (l.p < v.price && l.p >= v.price * 0.98 ? l.long : 0), 0);
       title.textContent = `清算地圖（估計）· ${v.source}`;
+      // 多單／空單總量（依目前選的價格範圍）＋比例條
+      const pct = RANGES[v.range];
+      let L = 0;
+      let S = 0;
+      for (const l of v.levels) {
+        if (pct && Math.abs(l.p / v.price - 1) > pct) continue;
+        L += l.long;
+        S += l.short;
+      }
+      const all = L + S || 1;
+      totL.textContent = `多單 ${fmtUsd(L)}（${Math.round((L / all) * 100)}%）`;
+      totS.textContent = `空單 ${fmtUsd(S)}（${Math.round((S / all) * 100)}%）`;
+      ratL.style.width = `${(L / all) * 100}%`;
+      ratS.style.width = `${(S / all) * 100}%`;
       sum.innerHTML = `從 <b>$${fmtP(v.price)}</b> 漲 2% 約清算 <b class="up">${fmtUsd(up2)}</b> 空單，跌 2% 約清算 <b class="dn">${fmtUsd(dn2)}</b> 多單`;
     }
     place();
