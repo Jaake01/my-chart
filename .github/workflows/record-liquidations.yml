@@ -1,6 +1,6 @@
 name: record-liquidations
 
-# OKX 的清算紀錄只保留大約 24 小時，所以每小時抓一次存進 data/futures/okx_BTCUSDT_liq/。
+# OKX 的清算紀錄只保留大約 24 小時、5 分鐘未平倉量約 5 天，所以每小時抓一次存進 data/futures/。
 # 只 commit 資料、不部署網頁（下次 update-and-deploy 時一起上線）。
 on:
   schedule:
@@ -29,7 +29,15 @@ jobs:
           python-version: '3.12'
 
       - name: 抓 OKX 清算
+        id: liq
+        continue-on-error: true
         run: python scripts/update_futures.py liq ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
+      # 清算地圖用的 5 分鐘未平倉量（OKX 只保留約 5 天）
+      - name: 抓 OKX 5 分鐘未平倉量
+        id: oi5m
+        continue-on-error: true
+        run: python scripts/update_futures.py oi5m ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
 
       - name: commit 並 push
         if: github.event_name != 'pull_request'
@@ -44,4 +52,10 @@ jobs:
             git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
             sleep $((i * 10))
           done
+          exit 1
+
+      - name: 有任何一項抓取失敗就讓 run 變紅
+        if: always() && (steps.liq.outcome != 'success' || steps.oi5m.outcome != 'success')
+        run: |
+          echo "::error::清算或 5 分鐘未平倉量抓取失敗，請看上面的步驟輸出（已保留舊資料）"
           exit 1

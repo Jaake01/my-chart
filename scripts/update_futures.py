@@ -3,6 +3,7 @@
 用法：
     python scripts/update_futures.py oi         # 幣安未平倉量（每天跑一次就夠；第一次會從 2020 年補齊）
     python scripts/update_futures.py liq        # OKX 清算紀錄（要每小時跑：OKX 只保留最近一小段）
+    python scripts/update_futures.py oi5m       # OKX 5 分鐘未平倉量（每小時跑，網頁的清算地圖用）
     python scripts/update_futures.py oi --dry-run
 
 一、幣安 BTCUSDT 永續合約未平倉量 → data/futures/binance_BTCUSDT_oi/<YYYY-MM>.json
@@ -181,31 +182,9 @@ def update_oi(dry_run: bool) -> None:
     if got == 0 and (today - start).days > 3:
         raise RuntimeError(f"{start} 之後的每日檔都抓不到")
     n = 0 if dry_run else save_rows(OI_DIR, rows, {"source": "https://data.binance.vision（BTCUSDT 永續 metrics）", "unit": "oi=BTC, oi_usd=USD，每小時整點"}, months)
-    if not dry_run:
-        write_oi_compact(rows)
     last = rows[max(rows)]
     print(f"[OK]   幣安 BTC 未平倉量：{len(rows)} 小時，{fmt(min(rows))} ~ {fmt(last['t'])}，"
           f"最新 {last['oi']:,} BTC（${last['oi_usd']:,.0f}），本次抓 {got} 天、{missing} 天還沒有檔案，改了 {n} 個檔")
-
-
-OI_COMPACT = FUT_DIR / "binance_BTCUSDT_oi_compact.json"
-
-
-def write_oi_compact(rows: dict[int, dict]) -> None:
-    """給網頁的清算熱力圖用的精簡版：每小時一格的陣列（價格＝oi_usd / oi，缺的小時是 null）。"""
-    t0, t1 = min(rows), max(rows)
-    n = (t1 - t0) // HOUR_MS + 1
-    price: list = [None] * n
-    oi: list = [None] * n
-    for t, r in rows.items():
-        i = (t - t0) // HOUR_MS
-        if r.get("oi") and r.get("oi_usd"):
-            oi[i] = round(r["oi"], 1)
-            price[i] = round(r["oi_usd"] / r["oi"], 1)
-    doc = {"t0": t0, "step": HOUR_MS, "price": price, "oi": oi}
-    text = json.dumps(doc, separators=(",", ":"))
-    if not OI_COMPACT.exists() or OI_COMPACT.read_text(encoding="utf-8") != text:
-        OI_COMPACT.write_text(text, encoding="utf-8")
 
 
 # ---------------------------------------------------------------- OKX 清算
@@ -266,13 +245,55 @@ def update_liq(dry_run: bool) -> None:
           f"本次 {pages} 頁、{len(fresh)} 小時，多單 ${tot_l:,.0f}、空單 ${tot_s:,.0f}，改了 {n} 個檔")
 
 
+# ---------------------------------------------------------------- OKX 5 分鐘未平倉量（清算地圖用）
+
+OI5_DIR = FUT_DIR / "okx_BTCUSDT_oi5m"
+OI5_URL = "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&limit=100"
+
+
+def update_oi5m(dry_run: bool) -> None:
+    """OKX 只保留大約一天半的 5 分鐘 OI，所以跟清算一起每小時抓一次存下來。"""
+    rows = load_rows(OI5_DIR)
+    since = max(rows) if rows else 0
+    fresh: dict[int, dict] = {}
+    end = None
+    pages = 0
+    while pages < 50:
+        data = json.loads(get(OI5_URL + (f"&end={end}" if end else "")) or b"{}")
+        if data.get("code") != "0":
+            raise RuntimeError(f"OKX 回傳錯誤：{data.get('msg') or data}")
+        items = data.get("data") or []
+        pages += 1
+        if not items:
+            break
+        for ts, _contracts, oi_ccy, oi_usd in (x[:4] for x in items):
+            t = int(ts)
+            if t >= since:
+                fresh[t] = {"t": t, "oi": round(float(oi_ccy), 2), "oi_usd": round(float(oi_usd))}
+        oldest = int(items[-1][0])
+        if oldest <= since:
+            break
+        end = oldest - 1
+        time.sleep(0.15)
+    if rows and fresh and min(fresh) > since + 5 * 60_000:
+        print(f"[WARN] OKX 5 分鐘 OI 最舊只到 {fmt(min(fresh))}，上次記到 {fmt(since)}，中間漏了")
+    rows.update(fresh)
+    if not rows:
+        raise RuntimeError("沒有任何 OI 資料")
+    months = {month_key(t) for t in fresh}
+    n = 0 if dry_run else save_rows(OI5_DIR, rows, {"source": "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history（BTC-USDT 永續）", "unit": "每 5 分鐘；oi=BTC、oi_usd=USD"}, months)
+    last = rows[max(rows)]
+    print(f"[OK]   OKX BTC 5 分鐘未平倉量：共 {len(rows)} 筆，{fmt(min(rows))} ~ {fmt(last['t'])}，"
+          f"最新 {last['oi']:,} BTC，本次 {pages} 頁、{len(fresh)} 筆，改了 {n} 個檔")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="記錄 BTC 合約未平倉量／清算")
-    ap.add_argument("what", choices=["oi", "liq"])
+    ap.add_argument("what", choices=["oi", "liq", "oi5m"])
     ap.add_argument("--dry-run", action="store_true", help="只抓資料、不寫檔")
     args = ap.parse_args()
     try:
-        (update_oi if args.what == "oi" else update_liq)(args.dry_run)
+        {"oi": update_oi, "liq": update_liq, "oi5m": update_oi5m}[args.what](args.dry_run)
     except Exception as e:
         print(f"[FAIL] {args.what}: {type(e).__name__}: {e}")
         return 1
