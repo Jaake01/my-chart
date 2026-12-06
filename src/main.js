@@ -2,7 +2,7 @@ import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues, COST_TYPE } from './indicators.js';
-import { LIQMAP_TYPE } from './liqmap.js';
+import { LIQMAP_TYPE, createLiqMap } from './liqmap.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
@@ -169,7 +169,10 @@ function toggleInd(type, name, c = chart()) {
   }
 }
 const toggleCost = (c) => toggleInd(COST_TYPE, '持有者成本', c);
-const toggleLiqmap = (c) => toggleInd(LIQMAP_TYPE, '清算熱力圖', c);
+// 清算地圖是一個浮動視窗（不是畫在 K 線上），不分代號，一律看 BTC
+const liqMap = createLiqMap();
+liqMap.onChange = () => ws.refreshActions?.();
+const toggleLiqmap = () => { liqMap.toggle(); ws.refreshActions?.(); };
 registerWidgetAction({
   id: 'mc.cost',
   target: 'topbar',
@@ -184,13 +187,13 @@ registerWidgetAction({
 registerWidgetAction({
   id: 'mc.liqmap',
   target: 'topbar',
-  label: 'BTC 清算熱力圖（估計，Alt+M）',
+  label: 'BTC 清算地圖（估計，Alt+M）',
   icon: 'mc-liqmap',
   iconOnly: true,
   align: 'left',
   mobile: 'menu',
-  active: (ctx) => !!findInd(ctx.chart, LIQMAP_TYPE),
-  run: (ctx) => toggleLiqmap(ctx.chart),
+  active: () => liqMap.isOpen(),
+  run: () => toggleLiqmap(),
 });
 registerWidgetAction({
   id: 'mc.hide',
@@ -303,7 +306,8 @@ function applyLook() {
 // 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
 const VIEW_BARS = { D: 150, W: 150, M: 120 };
 const TF_MS = { D: 86_400_000, W: 7 * 86_400_000, M: 30.44 * 86_400_000 };
-// 每個代號、每個週期各自記住縮放（畫面上的時間跨度），存在這台瀏覽器。
+// 每個代號、每個週期各自記住最後的畫面（縮放＋往回捲到哪裡），存在這台瀏覽器，重新整理後回到同一個位置。
+// 位置記成「畫面右邊界離最新 K 棒多遠」，所以停在最新的地方時，之後有新 K 棒也會跟著看到。
 // 手機和電腦螢幕寬度不同，舒服的縮放也不同，所以不同步到雲端。
 const ZOOM_KEY = 'my-chart:zoom';
 let zoomMemo = {};
@@ -314,6 +318,7 @@ const tfKeyOf = () => {
 };
 const zoomKeyOf = () => `${tickerOf(chart().market?.symbol)}|${tfKeyOf()}`;
 let framedKey = null; // 目前畫面已經套用過縮放的「代號|週期」；換代號途中的 viewport 變化不要存
+let frameBase = 0; // 這一檔剛載入時圖表預設的右邊界（≈ 最新 K 棒），位置以它為基準
 let zoomTimer = null;
 function rememberZoom() {
   clearTimeout(zoomTimer);
@@ -321,8 +326,10 @@ function rememberZoom() {
     const k = zoomKeyOf();
     const r = chart().getVisibleRange();
     if (k !== framedKey || !r || !(r.to > r.from)) return;
-    if (zoomMemo[k] === r.to - r.from) return;
-    zoomMemo[k] = r.to - r.from;
+    const memo = { span: r.to - r.from, off: r.to - frameBase };
+    const old = zoomMemo[k];
+    if (old && old.span === memo.span && old.off === memo.off) return;
+    zoomMemo[k] = memo;
     try { localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemo)); } catch {}
   }, 600);
 }
@@ -331,18 +338,20 @@ function frameView() {
   const key = tfKeyOf();
   const r = chart().getVisibleRange();
   if (!r) return;
+  frameBase = r.to;
   const zk = zoomKeyOf();
-  const saved = zoomMemo[zk];
-  // 右邊留一點空白（約 8 根），跟 TradingView 一樣
-  const to = r.to + 8 * TF_MS[key];
-  const from = saved > 0 ? to - saved : r.to - VIEW_BARS[key] * TF_MS[key];
+  let saved = zoomMemo[zk];
+  if (typeof saved === 'number') saved = { span: saved }; // 舊版只記縮放
+  // 沒記過位置：右邊留一點空白（約 8 根），跟 TradingView 一樣
+  const to = r.to + (Number.isFinite(saved?.off) ? saved.off : 8 * TF_MS[key]);
+  const from = saved?.span > 0 ? to - saved.span : to - (VIEW_BARS[key] + 8) * TF_MS[key];
   chart().setVisibleRange({ from, to });
-  if (saved > 0) {
+  if (saved?.span > 0) {
     // 右邊界可能被圖表往回收（不能超出最後一根太多），用實際的右邊界再對齊一次，縮放才不會每次少一點
     const got = chart().getVisibleRange();
-    if (got && Math.abs(got.to - got.from - saved) > TF_MS[key] / 2) chart().setVisibleRange({ from: got.to - saved, to: got.to });
+    if (got && Math.abs(got.to - got.from - saved.span) > TF_MS[key] / 2) chart().setVisibleRange({ from: got.to - saved.span, to: got.to });
   }
-  // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的縮放
+  // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的畫面
   setTimeout(() => { framedKey = zk; }, 0);
   fitThenFreeze();
 }
@@ -396,7 +405,7 @@ const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); 
 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
 ws.keymap.register({ id: 'mc.cost', keys: 'alt+c', label: 'BTC 持有者成本線', category: '指標', run: () => toggleCost() });
-ws.keymap.register({ id: 'mc.liqmap', keys: 'alt+m', label: 'BTC 清算熱力圖', category: '指標', run: () => toggleLiqmap() });
+ws.keymap.register({ id: 'mc.liqmap', keys: 'alt+m', label: 'BTC 清算地圖', category: '指標', run: () => toggleLiqmap() });
 ws.keymap.register({
   id: 'drawings.fib',
   keys: 'alt+f',
@@ -638,6 +647,8 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
+  // 舊版的清算熱力圖（畫在 K 線後面）已改成清算地圖視窗，存檔裡留著的就拿掉
+  setTimeout(() => { try { findInd(chart(), LIQMAP_TYPE)?.remove(); } catch {} }, 1500);
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
 
