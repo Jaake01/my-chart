@@ -576,7 +576,44 @@ function applyWorkspace(state) {
     console.warn('套用設定失敗', e);
   } finally {
     setTimeout(() => applying--, 1500); // applyState 之後的 state:changed 也忽略
+    setTimeout(restorePanes, 800); // applyState 會把窗格高度重設，套回記住的
   }
+}
+
+// 主圖、副圖的高度比例：拖分隔線調過的要記住（Vela 的存檔不含高度）。
+// 用窗格裡第一個指標的種類當名字（price、my.volume、rsi、macd…），窗格 id 每次可能不同。
+const PANE_KEY = 'my-chart:panes';
+let paneMemo = null;
+try { paneMemo = JSON.parse(localStorage.getItem(PANE_KEY) || 'null'); } catch {}
+let panesReady = false;
+function paneSig(pane) {
+  if (pane.kind === 'price') return 'price';
+  const first = pane.indicators?.[0];
+  const h = first && chart().indicators().find((x) => x.id === first.id);
+  return h?.nativeType ?? first?.title ?? pane.id;
+}
+let paneTimer = null;
+function rememberPanes() {
+  if (!panesReady) return;
+  clearTimeout(paneTimer);
+  paneTimer = setTimeout(() => {
+    const memo = {};
+    for (const pane of chart().panes.list()) if (Number.isFinite(pane.heightWeight)) memo[paneSig(pane)] = pane.heightWeight;
+    if (JSON.stringify(memo) === JSON.stringify(paneMemo)) return;
+    paneMemo = memo;
+    try { localStorage.setItem(PANE_KEY, JSON.stringify(memo)); } catch {}
+  }, 600);
+}
+function restorePanes() {
+  try {
+    if (paneMemo) {
+      for (const pane of chart().panes.list()) {
+        const w = paneMemo[paneSig(pane)];
+        if (Number.isFinite(w) && w > 0 && w !== pane.heightWeight) chart().panes.setHeightWeight(pane.id, w);
+      }
+    }
+  } catch {}
+  panesReady = true;
 }
 
 function addDefaultIndicators() {
@@ -714,6 +751,7 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
+  setTimeout(restorePanes, 800); // 在預設的 6:1:1:1 之後套用記住的高度
   setupLiqmapBar({ chart, anchor: () => document.querySelector('#chart') });
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
@@ -723,6 +761,9 @@ ws.chart.ready().then(async () => {
   }
   chart().on('viewport:changed', rememberZoom);
   chart().on('viewport:changed', rememberPrice);
+  // 拖分隔線改高度：放開滑鼠後記一次；狀態變化（加減指標、收合）也記
+  document.querySelector('#chart').addEventListener('pointerup', rememberPanes, { passive: true });
+  ws.on('state:changed', rememberPanes);
   // 上下拖、滾輪、雙擊價格軸、按 A／0 切自動：都可能改到價格範圍，結束後記一次
   for (const ev of ['pointerup', 'wheel', 'dblclick', 'keyup']) document.querySelector('#chart').addEventListener(ev, rememberPrice, { passive: true });
   window.addEventListener('keyup', rememberPrice);
