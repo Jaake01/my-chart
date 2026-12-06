@@ -361,14 +361,70 @@ async function frameView() {
     if (r) chart().setVisibleRange({ from: r.to - n * TF_MS[key], to: r.to + ro * TF_MS[key] });
   }
   // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的畫面
-  setTimeout(() => { if (my === frameSeq) framedKey = vk; }, 300);
-  fitThenFreeze();
+  setTimeout(() => { if (my === frameSeq) framedKey = vk; }, 700);
+  if (!restorePrice(vk)) fitThenFreeze();
 }
 
 // 價格軸預設不勾「自動」（跟使用者在 TradingView 的習慣一樣）：上下可以直接拖、左右拖時上下範圍不會跟著跳。
 // 但完全不自動的話，換代號（BTC 8 萬 → ETH 1,400）畫面會空掉，所以打開、換代號、換週期時
 // 先自動對好一次範圍，再把「自動」取消。之後想要自動：雙擊價格軸、點價格軸右下的 A，或按 0。
 let freezeTimer = null;
+
+// 上下的縮放（價格範圍）：每一檔、每個週期各記一份（BTC 8 萬和 ETH 1,400 不能共用），存在這台瀏覽器。
+// Vela 沒有公開的 API 讀寫價格範圍，用它內部的 scene.panes 裡價格窗格的 manualScale（關掉自動時固定的範圍）。
+const PRICE_KEY = 'my-chart:price';
+let priceMemo = {};
+try { priceMemo = JSON.parse(localStorage.getItem(PRICE_KEY) || '{}') || {}; } catch {}
+function sceneRenderer() {
+  try {
+    const r = chart().renderer.renderer;
+    if (r?.scene?.panes) return r;
+    return Object.values(r ?? {}).find((v) => v?.scene?.panes) ?? null;
+  } catch { return null; }
+}
+const pricePane = () => {
+  const r = sceneRenderer();
+  return r ? [...r.scene.panes.values()].find((p) => p.kind === 'price') ?? null : null;
+};
+let priceTimer = null;
+function rememberPrice() {
+  clearTimeout(priceTimer);
+  priceTimer = setTimeout(() => {
+    const vk = viewKeyOf();
+    if (vk !== framedKey) return;
+    const p = pricePane();
+    if (!p) return;
+    const m = p.manualScale;
+    const memo = m && Number.isFinite(m.min) && Number.isFinite(m.max) ? { min: m.min, max: m.max } : 'auto';
+    if (JSON.stringify(priceMemo[vk]) === JSON.stringify(memo)) return;
+    priceMemo[vk] = memo;
+    try { localStorage.setItem(PRICE_KEY, JSON.stringify(priceMemo)); } catch {}
+  }, 600);
+}
+/** 套用記住的價格範圍；回傳 false 表示沒記過（要自動對一次） */
+function restorePrice(vk) {
+  const saved = priceMemo[vk];
+  if (!saved) return false;
+  clearTimeout(freezeTimer);
+  if (saved === 'auto') {
+    try { chart().renderer.set('autoScale', true); } catch {}
+    return true;
+  }
+  const apply = () => {
+    if (viewKeyOf() !== vk) return;
+    try { chart().renderer.set('autoScale', false); } catch {}
+    const p = pricePane();
+    if (!p) return;
+    p.manualScale = { ...(p.manualScale ?? p.scale ?? {}), min: saved.min, max: saved.max };
+    sceneRenderer()?.scheduler?.invalidate(4);
+  };
+  // 先讓所有窗格自動對好一次（副圖的成交量、RSI 等要靠這一步，不然資料還沒載入就被固定在錯的範圍），
+  // 再固定、把主圖換成記住的價格範圍
+  try { chart().renderer.set('autoScale', true); } catch {}
+  freezeTimer = setTimeout(apply, 400);
+  return true;
+}
+
 function fitThenFreeze() {
   clearTimeout(freezeTimer);
   try { chart().renderer.set('autoScale', true); } catch {}
@@ -666,6 +722,10 @@ ws.chart.ready().then(async () => {
     chart().on(ev, onDrawingChange);
   }
   chart().on('viewport:changed', rememberZoom);
+  chart().on('viewport:changed', rememberPrice);
+  // 上下拖、滾輪、雙擊價格軸、按 A／0 切自動：都可能改到價格範圍，結束後記一次
+  for (const ev of ['pointerup', 'wheel', 'dblclick', 'keyup']) document.querySelector('#chart').addEventListener(ev, rememberPrice, { passive: true });
+  window.addEventListener('keyup', rememberPrice);
   chart().on('market:changed', ({ symbol }) => {
     framedKey = null;
     setTimeout(frameView, 0);
