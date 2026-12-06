@@ -19,6 +19,12 @@ const COLUMN_KINDS = new Set(['columns', 'histogram']);
 let menuHit = null; // 右鍵時指到的物件
 let api = null; // setupInteraction 之後才有
 
+// 自己畫的圖層（例如清算地圖）沒有序列可以比，由圖層自己回報「滑鼠在不在我上面」
+// fn(clientX, clientY) → 指標的 nativeType，或 null
+const overlayHits = new Set();
+export function registerOverlayHit(fn) { overlayHits.add(fn); }
+let mouse = null; // 最後的滑鼠位置（client 座標）
+
 // ---------------------------------------------------------------- 右鍵選單
 // 跟上方工具列按鈕一樣，在建立 workspace 之前就註冊
 const onIndicator = () => menuHit?.kind === 'indicator';
@@ -111,12 +117,29 @@ export function setupInteraction({ chart, paneGeom, root }) {
     }
     if (best) return best;
 
+    // 自己畫的圖層（清算地圖等）：K 線疊在它上面，但在它的框裡點，當作點它
+    const ov = overlayHit();
+    if (ov) return ov;
+
     // K 線：滑鼠在那根 K 棒的最高價～最低價之間
     const o = ev.ohlc;
     if (ev.paneKind === 'price' && o && o.time === ev.time) {
       const yh = geom.priceToY(o.high);
       const yl = geom.priceToY(o.low);
       if (y >= Math.min(yh, yl) - 3 && y <= Math.max(yh, yl) + 3) return { kind: 'candles', paneId: ev.paneId };
+    }
+    return null;
+  }
+
+  function overlayHit() {
+    if (!mouse) return null;
+    for (const fn of overlayHits) {
+      const type = fn(mouse.x, mouse.y);
+      const h = type && chart().indicators().find((x) => x.nativeType === type && x.visible !== false);
+      if (h) {
+        const pane = chart().panes.list().find((p) => p.indicators.some((i) => i.id === h.id));
+        return { kind: 'indicator', id: h.id, paneId: pane?.id ?? 'price' };
+      }
     }
     return null;
   }
@@ -159,6 +182,7 @@ export function setupInteraction({ chart, paneGeom, root }) {
     if (same(next, selected)) return;
     selected = next;
     setSelectedMark(selected?.kind === 'indicator' ? selected.id : selected?.kind ?? null);
+    window.dispatchEvent(new CustomEvent('mc:selection', { detail: selected }));
     if (selected) {
       try { chart().drawings.select(null); } catch {} // 跟畫線的選取互斥
     }
@@ -188,6 +212,8 @@ export function setupInteraction({ chart, paneGeom, root }) {
 
   // ------------------------------------------------------------ 事件
   chart().renderer.onCrosshairMove(onHover);
+  root.addEventListener('pointermove', (e) => { mouse = { x: e.clientX, y: e.clientY }; }, true);
+  root.addEventListener('pointerleave', () => { mouse = null; });
 
   chart().renderer.onClick(() => {
     if (drawingsBusy()) return;
@@ -220,6 +246,34 @@ export function setupInteraction({ chart, paneGeom, root }) {
     true,
   );
 
+  // 左上角圖例的指標名稱：點一下選取、右鍵出現「設定／隱藏／移除」選單
+  const legendHit = (el) => {
+    const row = el?.closest?.('[data-vela-pane] > div');
+    if (!row) return null;
+    const box = row.parentElement;
+    const pane = chart().panes.list().find((p) => p.id === box.getAttribute('data-vela-pane'));
+    const idx = [...box.children].filter((c) => c.tagName === 'DIV').indexOf(row);
+    const info = pane?.indicators[idx];
+    return info ? { kind: 'indicator', id: info.id, paneId: pane.id } : null;
+  };
+  root.addEventListener(
+    'contextmenu',
+    (e) => {
+      const hit = legendHit(e.target);
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(hit);
+      showMenu(e.clientX, e.clientY, hit);
+    },
+    true,
+  );
+  root.addEventListener('click', (e) => {
+    if (e.target?.closest?.('button')) return; // 圖例上的眼睛、齒輪、× 照 Vela 原本的
+    const hit = legendHit(e.target);
+    if (hit) select(hit);
+  });
+
   chart().on('drawing:selected', ({ id }) => {
     if (id) select(null);
   });
@@ -243,11 +297,56 @@ export function setupInteraction({ chart, paneGeom, root }) {
   });
 
   api = { openSettings, select, handleOf };
-  return { select, hitTest };
+  return { select, hitTest, showMenu };
+}
+
+// ---------------------------------------------------------------- 自己的小選單（圖例、清算地圖控制列的右鍵）
+let menuEl = null;
+function closeMenu() { menuEl?.remove(); menuEl = null; }
+/** 在 (x, y) 顯示指標選單：設定／隱藏／移除 */
+export function showMenu(x, y, hit) {
+  closeMenu();
+  if (!api || hit?.kind !== 'indicator') return;
+  const h = api.handleOf(hit.id);
+  if (!h) return;
+  menuEl = document.createElement('div');
+  menuEl.className = 'mc-menu';
+  const items = [
+    ['⚙', '指標設定…', () => api.openSettings(hit)],
+    ['👁', '隱藏此指標', () => { api.select(null); h.setVisible(false); }],
+    ['🗑', '移除此指標', () => { api.select(null); h.remove(); }],
+  ];
+  for (const [icon, label, run] of items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = `<span>${icon}</span>${label}`;
+    b.addEventListener('click', () => { closeMenu(); run(); });
+    menuEl.append(b);
+  }
+  document.body.append(menuEl);
+  const r = menuEl.getBoundingClientRect();
+  menuEl.style.left = `${Math.min(x, window.innerWidth - r.width - 4)}px`;
+  menuEl.style.top = `${Math.min(y, window.innerHeight - r.height - 4)}px`;
+  setTimeout(() => {
+    const off = (e) => {
+      if (menuEl?.contains(e.target)) return;
+      closeMenu();
+      window.removeEventListener('pointerdown', off, true);
+      window.removeEventListener('keydown', esc, true);
+    };
+    const esc = (e) => { if (e.key === 'Escape') off(e); };
+    window.addEventListener('pointerdown', off, true);
+    window.addEventListener('keydown', esc, true);
+  }, 0);
 }
 
 function injectStyle() {
-  const css = `.mc-legend-selected{background:${SELECT_COLOR}33;border-radius:4px;outline:1px solid ${SELECT_COLOR}99}`;
+  const css = `.mc-legend-selected{background:${SELECT_COLOR}33;border-radius:4px;outline:1px solid ${SELECT_COLOR}99}
+.mc-menu{position:fixed;z-index:1000;min-width:150px;padding:4px;background:#1e222d;border:1px solid #2a2e39;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.5);display:flex;flex-direction:column;
+  font:13px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+.mc-menu button{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:#d1d4dc;padding:6px 10px;border-radius:4px;cursor:pointer;text-align:left;font:inherit}
+.mc-menu button:hover{background:#2a2e39}
+.mc-menu button span{width:16px;text-align:center;font-size:12px}`;
   const el = document.createElement('style');
   el.textContent = css;
   document.head.append(el);
