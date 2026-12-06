@@ -61,3 +61,17 @@ registerRendererLayer({
     };
   },
 });
+
+// 目前的縮放／右邊空白（K 棒單位），給 main.js 記住畫面用。getVisibleRange 只回到最後一根 K 棒，看不出右邊留了多少空白。
+export const viewport = { barSpacing: 0, rightOffset: 0, width: 0, at: 0 };
+registerRendererLayer({
+  id: 'my.viewprobe',
+  placement: 'below-data',
+  create: () => ({
+    mount() {},
+    render({ coords }) {
+      const v = coords.getViewport?.();
+      if (v) { viewport.barSpacing = v.barSpacing; viewport.rightOffset = v.rightOffset; viewport.width = coords.width; viewport.at = Date.now(); }
+    },
+  }),
+});

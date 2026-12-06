@@ -3,11 +3,11 @@ import { registerLocale, registerWidgetAction, registerWidgetAttachment, registe
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues, COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
-import './candles.js';
+import { viewport as vp } from './candles.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
-import { LocalJsonProvider } from './localProvider.js';
+import { LocalJsonProvider, aggregate } from './localProvider.js';
 import { startLiveSummary } from './binanceLive.js';
 import { watchStock } from './stockLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists, allSymbolsIn, isSection } from './watchlist.js';
@@ -282,7 +282,7 @@ window.ws = ws; // 方便在 DevTools 除錯
 wrapIndicators(); // Vela 建立圖表時才註冊內建指標（RSI、MACD…），這時候才能替它們加上選取標記
 
 const chart = () => ws.chart;
-if (import.meta.env.DEV) window.__chart = chart; // 只在 npm run dev 時給測試用
+if (import.meta.env.DEV) { window.__chart = chart; window.__vp = vp; } // 只在 npm run dev 時給測試用
 
 // ---------------------------------------------------------------- 外觀：盡量貼近 TradingView
 const LOOK = {
@@ -307,53 +307,61 @@ function applyLook(colors = true) {
 // 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
 const VIEW_BARS = { D: 150, W: 150, M: 120 };
 const TF_MS = { D: 86_400_000, W: 7 * 86_400_000, M: 30.44 * 86_400_000 };
-// 每個代號、每個週期各自記住最後的畫面（縮放＋往回捲到哪裡），存在這台瀏覽器，重新整理後回到同一個位置。
-// 位置記成「畫面右邊界離最新 K 棒多遠」，所以停在最新的地方時，之後有新 K 棒也會跟著看到。
+// 記住最後的畫面（K 棒寬度＋右邊留多少空白），存在這台瀏覽器：重新整理、換代號都維持同一個畫面（跟 TradingView 一樣）。
+// 日／週／月各記一份（K 棒寬度差很多），所有代號共用。
+// 記的是 Vela 內部的 barSpacing（每根 K 棒幾 px）和 rightOffset（最新 K 棒右邊空幾根），
+// 不能用 getVisibleRange：它的右邊界最多只到最後一根 K 棒，右邊留的空白會被吃掉。
 // 手機和電腦螢幕寬度不同，舒服的縮放也不同，所以不同步到雲端。
-const ZOOM_KEY = 'my-chart:zoom';
+const ZOOM_KEY = 'my-chart:zoom2';
 let zoomMemo = {};
 try { zoomMemo = JSON.parse(localStorage.getItem(ZOOM_KEY) || '{}') || {}; } catch {}
 const tfKeyOf = () => {
   const tf = String(chart().market?.timeframe ?? '1D').replace(/^1/, '');
   return tf === 'W' ? 'W' : tf === 'M' ? 'M' : 'D';
 };
-const zoomKeyOf = () => `${tickerOf(chart().market?.symbol)}|${tfKeyOf()}`;
+const viewKeyOf = () => `${tickerOf(chart().market?.symbol)}|${tfKeyOf()}`;
 let framedKey = null; // 目前畫面已經套用過縮放的「代號|週期」；換代號途中的 viewport 變化不要存
-let frameBase = 0; // 這一檔剛載入時圖表預設的右邊界（≈ 最新 K 棒），位置以它為基準
 let zoomTimer = null;
 function rememberZoom() {
   clearTimeout(zoomTimer);
   zoomTimer = setTimeout(() => {
-    const k = zoomKeyOf();
-    const r = chart().getVisibleRange();
-    if (k !== framedKey || !r || !(r.to > r.from)) return;
-    const memo = { span: r.to - r.from, off: r.to - frameBase };
+    if (viewKeyOf() !== framedKey || !(vp.barSpacing > 0)) return;
+    const k = tfKeyOf();
+    const memo = { sp: +vp.barSpacing.toFixed(4), ro: +vp.rightOffset.toFixed(2) };
     const old = zoomMemo[k];
-    if (old && old.span === memo.span && old.off === memo.off) return;
+    if (old && old.sp === memo.sp && old.ro === memo.ro) return;
     zoomMemo[k] = memo;
     try { localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemo)); } catch {}
   }, 600);
 }
 
-function frameView() {
+let frameSeq = 0;
+async function frameView() {
+  const my = ++frameSeq;
   const key = tfKeyOf();
-  const r = chart().getVisibleRange();
-  if (!r) return;
-  frameBase = r.to;
-  const zk = zoomKeyOf();
-  let saved = zoomMemo[zk];
-  if (typeof saved === 'number') saved = { span: saved }; // 舊版只記縮放
-  // 沒記過位置：右邊留一點空白（約 8 根），跟 TradingView 一樣
-  const to = r.to + (Number.isFinite(saved?.off) ? saved.off : 8 * TF_MS[key]);
-  const from = saved?.span > 0 ? to - saved.span : to - (VIEW_BARS[key] + 8) * TF_MS[key];
-  chart().setVisibleRange({ from, to });
-  if (saved?.span > 0) {
-    // 右邊界可能被圖表往回收（不能超出最後一根太多），用實際的右邊界再對齊一次，縮放才不會每次少一點
-    const got = chart().getVisibleRange();
-    if (got && Math.abs(got.to - got.from - saved.span) > TF_MS[key] / 2) chart().setVisibleRange({ from: got.to - saved.span, to: got.to });
+  const vk = viewKeyOf();
+  framedKey = null;
+  let bars = null;
+  try { bars = aggregate(await provider.loadDaily(canonTicker(chart().market?.symbol)), key); } catch {}
+  if (my !== frameSeq || viewKeyOf() !== vk) return; // 等資料的時候又換了
+  const width = vp.width || chart().renderer?.width || 1000;
+  const saved = zoomMemo[key];
+  // 沒記過：顯示約 VIEW_BARS 根、右邊空 8 根（跟 TradingView 預設差不多）
+  const ro = Number.isFinite(saved?.ro) ? saved.ro : 8;
+  const n = saved?.sp > 0 ? width / saved.sp : VIEW_BARS[key] + 8;
+  if (bars?.length) {
+    const last = bars.length - 1;
+    const left = Math.max(0, Math.min(last, Math.round(last + ro - n)));
+    const to = bars[last].time + ro * TF_MS[key];
+    // 左邊界在資料最前面之前（畫面比整段資料還寬）：用時間往回推
+    const from = last + ro - n < 0 ? to - n * TF_MS[key] : bars[left].time;
+    chart().setVisibleRange({ from, to });
+  } else {
+    const r = chart().getVisibleRange();
+    if (r) chart().setVisibleRange({ from: r.to - n * TF_MS[key], to: r.to + ro * TF_MS[key] });
   }
   // setVisibleRange 會同步觸發 viewport:changed，等它過了再開始記錄這一檔的畫面
-  setTimeout(() => { framedKey = zk; }, 0);
+  setTimeout(() => { if (my === frameSeq) framedKey = vk; }, 300);
   fitThenFreeze();
 }
 
