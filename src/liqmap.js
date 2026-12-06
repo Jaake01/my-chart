@@ -112,7 +112,7 @@ async function loadData(windowMs) {
 // ---------------------------------------------------------------- 模型
 
 /** 回傳 { price, levels: [{ p, long, short }]（美元）, lastOi, lastCandle } */
-function compute({ oi, candles }, windowMs) {
+function compute({ oi, candles }, windowMs, tiers = TIERS) {
   const start = Date.now() - windowMs;
   const candleAt = new Map(candles.map((k) => [k.t, k]));
   const live = []; // 還沒被清算的價位：{ p, side, usd }（usd 是存的值，真實值 = usd × scale）
@@ -138,7 +138,7 @@ function compute({ oi, candles }, windowMs) {
       const d = r.oi - prev;
       if (d > 0) {
         const usd = (d * k.c) / scale;
-        for (const { L, w } of TIERS) {
+        for (const { L, w } of tiers) {
           live.push({ p: k.c * (1 - 1 / L + MM), side: 'long', usd: usd * w });
           live.push({ p: k.c * (1 + 1 / L - MM), side: 'short', usd: usd * w });
         }
@@ -160,16 +160,83 @@ function compute({ oi, candles }, windowMs) {
 
 // ---------------------------------------------------------------- 指標：抓資料、計算
 
+const LEVS = TIERS.map((t) => t.L);
+/** 設定裡的槓桿佔比 → 正規化成加總 1 */
+function tiersOf(inp) {
+  const raw = TIERS.map((t) => ({ L: t.L, w: Math.max(0, Number(inp[`w${t.L}`] ?? t.w * 100) || 0) }));
+  const sum = raw.reduce((a, t) => a + t.w, 0);
+  return sum > 0 ? raw.filter((t) => t.w > 0).map((t) => ({ L: t.L, w: t.w / sum })) : TIERS;
+}
+
+/** 顏色 + 不透明度 → rgba()；吃 #rgb、#rrggbb、#rrggbbaa、rgb()/rgba() */
+function rgba(c, a) {
+  if (typeof c !== 'string') return `rgba(128,128,128,${a})`;
+  let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
+  if (m) {
+    let h = m[1];
+    if (h.length <= 4) h = [...h].map((x) => x + x).join('');
+    const n = (i) => parseInt(h.slice(i, i + 2), 16);
+    return `rgba(${n(0)},${n(2)},${n(4)},${a})`;
+  }
+  m = c.match(/rgba?\(([^)]+)\)/i);
+  if (m) {
+    const [r, g, b] = m[1].split(',').map((x) => parseFloat(x));
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  return c;
+}
+
+function styleOf(inp) {
+  const op = (k, d) => Math.max(0, Math.min(100, Number(inp[k] ?? d))) / 100;
+  const long = inp.longColor || '#f23645';
+  const short = inp.shortColor || '#22ab94';
+  return {
+    longBar: rgba(long, op('barOpacity', 80)),
+    shortBar: rgba(short, op('barOpacity', 80)),
+    longLine: rgba(long, 1),
+    shortLine: rgba(short, 1),
+    longFill: rgba(long, 0.16),
+    shortFill: rgba(short, 0.16),
+    longTag: rgba(long, 0.95),
+    shortTag: rgba(short, 0.95),
+    price: rgba(inp.priceColor || '#2962ff', 0.9),
+    box: rgba(inp.boxColor || '#131722', op('boxOpacity', 86)),
+    showBox: inp.showBox !== false,
+    showLabels: inp.showLabels !== false,
+    showAxis: inp.showAxis !== false,
+    showPrice: inp.showPrice !== false,
+    longHex: long,
+    shortHex: short,
+  };
+}
+
 /** 最新一次計算結果，給控制列顯示摘要用 */
 let latest = null;
 const listeners = new Set();
 const publish = (v) => { latest = v; for (const f of listeners) f(v); };
 
+const color = (key, title, defval) => ({ key, title, type: 'color', defval, group: '顏色' });
+const bool = (key, title, defval, group = '顯示') => ({ key, title, type: 'bool', defval, group });
+const int = (key, title, defval, min, max, step, group) => ({ key, title, type: 'int', defval, min, max, step, group });
 const schema = [
   { key: 'win', title: '時間窗', type: 'string', defval: '24H', options: Object.keys(WINDOWS), group: '清算地圖' },
   { key: 'range', title: '價格範圍', type: 'string', defval: '全部', options: Object.keys(RANGES), group: '清算地圖' },
-  { key: 'width', title: '寬度（佔畫面 %）', type: 'int', defval: 30, min: 10, max: 80, step: 5, group: '樣式' },
-  { key: 'showCum', title: '顯示累計線', type: 'bool', defval: true, group: '樣式' },
+  color('longColor', '多單顏色', '#f23645'),
+  color('shortColor', '空單顏色', '#22ab94'),
+  color('priceColor', '現價線顏色', '#2962ff'),
+  color('boxColor', '底框顏色', '#131722'),
+  int('barOpacity', '橫條不透明度（%）', 80, 10, 100, 5, '顏色'),
+  int('boxOpacity', '底框不透明度（%）', 86, 0, 100, 5, '顏色'),
+  int('width', '寬度（佔畫面 %）', 30, 10, 80, 5, '顯示'),
+  bool('showCum', '顯示累計線', true),
+  bool('showLabels', '顯示累計總額標籤', true),
+  bool('showAxis', '顯示累計金額刻度', true),
+  bool('showBox', '顯示底框', true),
+  bool('showPrice', '顯示現價線', true),
+  int('w10', '10x 槓桿佔比（%）', 30, 0, 100, 5, '模型'),
+  int('w25', '25x 槓桿佔比（%）', 30, 0, 100, 5, '模型'),
+  int('w50', '50x 槓桿佔比（%）', 25, 0, 100, 5, '模型'),
+  int('w100', '100x 槓桿佔比（%）', 15, 0, 100, 5, '模型'),
 ];
 
 registerNativeIndicator({
@@ -189,7 +256,7 @@ registerNativeIndicator({
     const push = () => {
       if (!ctx) return;
       const ok = result && /BTC/i.test(ctx.symbol);
-      const payload = ok ? { ...result, range: inputs.range, width: Number(inputs.width) || 30, showCum: inputs.showCum !== false } : null;
+      const payload = ok ? { ...result, range: inputs.range, width: Number(inputs.width) || 30, showCum: inputs.showCum !== false, style: styleOf(inputs) } : null;
       ctx.pushData(payload);
       ctx.emit({ series: [] });
       publish(ok ? { ...payload, win: inputs.win } : { win: inputs.win, range: inputs.range, error: result?.error, notBtc: !/BTC/i.test(ctx.symbol) });
@@ -201,7 +268,7 @@ registerNativeIndicator({
       try {
         const d = await loadData(win);
         if (my !== seq) return;
-        result = { ...compute(d, win), source: d.source };
+        result = { ...compute(d, win, tiersOf(inputs)), source: d.source };
       } catch (e) {
         if (my !== seq) return;
         result = result ? { ...result, error: e.message } : { error: e.message, levels: [] };
@@ -220,8 +287,10 @@ registerNativeIndicator({
       onViewport() {},
       setInputs(i) {
         const winChanged = i.win !== inputs.win;
+        const modelChanged = LEVS.some((L) => i[`w${L}`] !== inputs[`w${L}`]);
         inputs = i;
-        if (winChanged) { result = null; refresh(); } else push();
+        if (winChanged) result = null;
+        if (winChanged || modelChanged) refresh(); else push();
       },
       suspend() { clearInterval(timer); ctx?.pushData(null); },
       resume() { refresh(); timer = setInterval(refresh, REFRESH_MS); },
@@ -232,8 +301,6 @@ registerNativeIndicator({
 
 // ---------------------------------------------------------------- 畫在圖上
 
-const RED = '#f23645';
-const GREEN = '#22ab94';
 const fmtUsd = (v) => (v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(0)}K` : `$${v.toFixed(0)}`);
 const fmtP = (p) => Math.round(p).toLocaleString('en-US');
 const ROW = 4; // 每一條橫條佔 4px 高（3px 條 + 1px 間隔），價格範圍越大，一條代表的價差越大
@@ -252,6 +319,7 @@ registerRendererLayer({
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.clearRect(0, 0, canvas.width, canvas.height);
         if (!data?.levels?.length || !data.price) return;
+        const st = data.style || styleOf({});
         const dpr = coords.dpr || 1;
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         const W = coords.width || canvas.width / dpr;
@@ -299,16 +367,18 @@ registerRendererLayer({
         const boxTop = Math.max(top + 2, top + lastS * ROW - pad);
         const boxBot = Math.min(top + H - 2, top + (lastL + 1) * ROW + 8);
         const boxL = left - 10;
-        g.fillStyle = 'rgba(19,23,34,.86)';
-        g.strokeStyle = '#363a45';
-        g.lineWidth = 1;
-        g.beginPath();
-        g.roundRect?.(boxL, boxTop, right - boxL, boxBot - boxTop, 6) ?? g.rect(boxL, boxTop, right - boxL, boxBot - boxTop);
-        g.fill();
-        g.stroke();
+        if (st.showBox) {
+          g.fillStyle = st.box;
+          g.strokeStyle = '#363a45';
+          g.lineWidth = 1;
+          g.beginPath();
+          g.roundRect?.(boxL, boxTop, right - boxL, boxBot - boxTop, 6) ?? g.rect(boxL, boxTop, right - boxL, boxBot - boxTop);
+          g.fill();
+          g.stroke();
+        }
 
         // 累計量的刻度（框的上緣）：右邊是 0，往左越多
-        if (data.showCum) {
+        if (data.showCum && st.showAxis) {
           const ticks = 4;
           g.font = `10px ${FONT}`;
           g.textBaseline = 'top';
@@ -327,12 +397,12 @@ registerRendererLayer({
           const y = top + r * ROW;
           if (longR[r] > 0) {
             const w = (longR[r] / maxBar) * zoneW;
-            g.fillStyle = 'rgba(242,54,69,.8)';
+            g.fillStyle = st.longBar;
             g.fillRect(right - w, y, w, ROW - 1);
           }
           if (shortR[r] > 0) {
             const w = (shortR[r] / maxBar) * zoneW;
-            g.fillStyle = 'rgba(34,171,148,.8)';
+            g.fillStyle = st.shortBar;
             g.fillRect(right - w, y, w, ROW - 1);
           }
         }
@@ -358,8 +428,8 @@ registerRendererLayer({
             g.stroke();
             return pts.at(-1);
           };
-          const endL = lastL > pr ? curve(cumL, Math.max(0, pr), Math.min(nRows - 1, lastL), 1, '#ff5c69', 'rgba(242,54,69,.16)') : null;
-          const endS = lastS < pr ? curve(cumS, Math.min(nRows - 1, pr), Math.max(0, lastS), -1, '#2ed3b2', 'rgba(34,171,148,.16)') : null;
+          const endL = lastL > pr ? curve(cumL, Math.max(0, pr), Math.min(nRows - 1, lastL), 1, st.longLine, st.longFill) : null;
+          const endS = lastS < pr ? curve(cumS, Math.min(nRows - 1, pr), Math.max(0, lastS), -1, st.shortLine, st.shortFill) : null;
           // 線尾的總量標籤（有底色，比較好讀）
           const pill = (pt, text, color, above) => {
             if (!pt) return;
@@ -377,16 +447,20 @@ registerRendererLayer({
             g.textBaseline = 'middle';
             g.fillText(text, x + 6, y + 8.5);
           };
-          pill(endS, `空單累計 ${fmtUsd(cumS[Math.max(0, lastS)])}`, 'rgba(34,171,148,.95)', true);
-          pill(endL, `多單累計 ${fmtUsd(cumL[Math.min(nRows - 1, lastL)])}`, 'rgba(242,54,69,.95)', false);
+          if (st.showLabels) {
+            pill(endS, `空單累計 ${fmtUsd(cumS[Math.max(0, lastS)])}`, st.shortTag, true);
+            pill(endL, `多單累計 ${fmtUsd(cumL[Math.min(nRows - 1, lastL)])}`, st.longTag, false);
+          }
         }
 
         // 現價那一條
-        g.strokeStyle = 'rgba(41,98,255,.9)';
-        g.setLineDash([4, 3]);
-        g.lineWidth = 1;
-        g.beginPath(); g.moveTo(boxL, Math.round(yPrice) + 0.5); g.lineTo(right, Math.round(yPrice) + 0.5); g.stroke();
-        g.setLineDash([]);
+        if (st.showPrice) {
+          g.strokeStyle = st.price;
+          g.setLineDash([4, 3]);
+          g.lineWidth = 1;
+          g.beginPath(); g.moveTo(boxL, Math.round(yPrice) + 0.5); g.lineTo(right, Math.round(yPrice) + 0.5); g.stroke();
+          g.setLineDash([]);
+        }
 
         // 滑鼠在這一區時，顯示那一條的金額和累計
         const hr = cursor ? Math.floor((cursor.y - top) / ROW) : -1;
@@ -412,7 +486,7 @@ registerRendererLayer({
           g.textAlign = 'left';
           g.textBaseline = 'top';
           lines.forEach((x, k) => g.fillText(x, tx + 7, ty + 5 + k * 14));
-          g.fillStyle = isLong ? 'rgba(242,54,69,.9)' : 'rgba(34,171,148,.9)';
+          g.fillStyle = isLong ? st.longTag : st.shortTag;
           g.fillRect(right - zoneW, top + r * ROW, zoneW, 1);
         }
       },
@@ -423,20 +497,22 @@ registerRendererLayer({
 // ---------------------------------------------------------------- 圖上方的小控制列
 
 const CSS = `
-.mc-liqbar { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px;
+.mc-liqbar { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px;
   background: rgba(19,23,34,.88); border: 1px solid #2a2e39; border-radius: 6px; color: #b2b5be; max-width: 420px;
   font: 11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
 .mc-liqbar-row { display: flex; align-items: center; gap: 6px; }
 .mc-liqbar-title { color: #d1d4dc; font-weight: 600; cursor: move; user-select: none; touch-action: none; flex: 1; white-space: nowrap; }
 .mc-liqbar-seg { display: flex; background: #1e222d; border-radius: 4px; padding: 1px; }
-.mc-liqbar-seg button { border: 0; background: transparent; color: #9598a1; padding: 2px 7px; border-radius: 3px; cursor: pointer; font: inherit; }
+.mc-liqbar-seg button { white-space: nowrap; border: 0; background: transparent; color: #9598a1; padding: 2px 7px; border-radius: 3px; cursor: pointer; font: inherit; }
 .mc-liqbar-seg button[aria-pressed="true"] { background: #2962ff; color: #fff; }
 .mc-liqbar-x { border: 0; background: transparent; color: #787b86; font-size: 15px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .mc-liqbar-x:hover { color: #fff; }
+.mc-liqbar-gear { border: 0; background: transparent; color: #787b86; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.mc-liqbar-gear:hover { color: #fff; }
 .mc-liqbar-sum b { color: #fff; font-weight: 600; }
-.mc-liqbar-sum .up { color: #22ab94; } .mc-liqbar-sum .dn { color: #f23645; }
+.mc-liqbar-sum .up { color: var(--short, #22ab94); } .mc-liqbar-sum .dn { color: var(--long, #f23645); }
 .mc-liqbar-tot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-top: 2px; }
-.mc-liqbar-tot .dn { color: #f23645; } .mc-liqbar-tot .up { color: #22ab94; }
+.mc-liqbar-tot .dn { color: var(--long, #f23645); } .mc-liqbar-tot .up { color: var(--short, #22ab94); }
 .mc-liqbar-ratio { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a2e39; }
 .mc-liqbar-ratio i { display: block; height: 100%; }
 `;
@@ -456,7 +532,7 @@ export function setupLiqmapBar({ chart, anchor }) {
     <div class="mc-liqbar-row"><span class="mc-liqbar-title">清算地圖（估計）</span></div>
     <div class="mc-liqbar-sum"></div>
     <div class="mc-liqbar-tot"><span class="dn"></span><span class="up"></span></div>
-    <div class="mc-liqbar-ratio"><i style="background:#f23645"></i><i style="background:#22ab94"></i></div>`;
+    <div class="mc-liqbar-ratio"><i style="background:var(--long, #f23645)"></i><i style="background:var(--short, #22ab94)"></i></div>`;
   const row = bar.querySelector('.mc-liqbar-row');
   const title = bar.querySelector('.mc-liqbar-title');
   const sum = bar.querySelector('.mc-liqbar-sum');
@@ -483,7 +559,15 @@ export function setupLiqmapBar({ chart, anchor }) {
   x.title = '關閉清算地圖（Alt+M）';
   x.textContent = '×';
   x.addEventListener('click', () => handle()?.remove());
-  row.append(seg('win', Object.keys(WINDOWS)), seg('range', Object.keys(RANGES)), x);
+  const gear = document.createElement('button');
+  gear.className = 'mc-liqbar-gear';
+  gear.title = '設定（顏色、顯示項目、槓桿分布）';
+  gear.textContent = '⚙';
+  gear.addEventListener('click', () => {
+    const h = handle();
+    if (h) chart().renderer?.openIndicatorSettings?.(h.id);
+  });
+  row.append(seg('win', Object.keys(WINDOWS)), seg('range', Object.keys(RANGES)), gear, x);
   bar.style.display = 'none';
   document.body.append(bar);
 
@@ -506,6 +590,8 @@ export function setupLiqmapBar({ chart, anchor }) {
     bar.style.top = `${Math.round(topPx)}px`;
   };
   window.addEventListener('resize', place);
+  // 開設定視窗（或任何 Vela 對話框）時先藏起來，免得蓋住視窗標題
+  setInterval(() => { const d = [...document.querySelectorAll('.vela-dialog')].some((e) => e.getClientRects().length); bar.style.visibility = d ? 'hidden' : ''; }, 300);
   let drag = null;
   title.addEventListener('pointerdown', (e) => {
     const r = bar.getBoundingClientRect();
@@ -529,6 +615,8 @@ export function setupLiqmapBar({ chart, anchor }) {
     bar.style.display = show ? '' : 'none';
     if (!show) return;
     const inp = handle()?.inputValues() ?? {};
+    bar.style.setProperty('--long', inp.longColor || '#f23645');
+    bar.style.setProperty('--short', inp.shortColor || '#22ab94');
     for (const b of bar.querySelectorAll('.mc-liqbar-seg button')) b.setAttribute('aria-pressed', String(inp[b.dataset.key] === b.textContent));
     const hasData = !!v?.levels?.length && !v.notBtc;
     tot.style.display = hasData ? '' : 'none';
