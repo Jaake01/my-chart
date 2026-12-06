@@ -16,6 +16,20 @@
 // 圖上方另外有一條小控制列（時間窗、範圍、摘要），見 setupLiqmapBar。
 
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
+import { registerOverlayHit, showMenu } from './interact.js';
+import { SELECT_COLOR } from './selection.js';
+
+// 圖上那一塊的位置（client 座標），讓 interact.js 判斷滑鼠有沒有指到 → 手指游標、點選、雙擊開設定、右鍵選單
+let hitRect = null;
+let selected = false;
+let repaint = () => {};
+registerOverlayHit((x, y) => (hitRect && x >= hitRect.l && x <= hitRect.r && y >= hitRect.t && y <= hitRect.b ? LIQMAP_TYPE : null));
+window.addEventListener('mc:selection', (e) => {
+  const on = e.detail?.kind === 'indicator' && latestHandleId?.() === e.detail.id;
+  if (on !== selected) { selected = on; repaint(); }
+});
+let latestHandleId = null;
+
 
 export const LIQMAP_TYPE = 'my.liqmap';
 
@@ -256,7 +270,7 @@ registerNativeIndicator({
     const push = () => {
       if (!ctx) return;
       const ok = result && /BTC/i.test(ctx.symbol);
-      const payload = ok ? { ...result, range: inputs.range, width: Number(inputs.width) || 30, showCum: inputs.showCum !== false, style: styleOf(inputs) } : null;
+      const payload = ok ? { ...result, range: inputs.range, width: Number(inputs.width) || 30, showCum: inputs.showCum !== false, style: styleOf(inputs), selected } : null;
       ctx.pushData(payload);
       ctx.emit({ series: [] });
       publish(ok ? { ...payload, win: inputs.win } : { win: inputs.win, range: inputs.range, error: result?.error, notBtc: !/BTC/i.test(ctx.symbol) });
@@ -279,6 +293,8 @@ registerNativeIndicator({
       start(c, i) {
         ctx = c;
         inputs = i;
+        latestHandleId = () => ctx?.id;
+        repaint = push;
         ctx.emit({ series: [] });
         refresh();
         timer = setInterval(refresh, REFRESH_MS);
@@ -318,6 +334,7 @@ registerRendererLayer({
         const g = canvas.getContext('2d');
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.clearRect(0, 0, canvas.width, canvas.height);
+        hitRect = null;
         if (!data?.levels?.length || !data.price) return;
         const st = data.style || styleOf({});
         const dpr = coords.dpr || 1;
@@ -367,6 +384,10 @@ registerRendererLayer({
         const boxTop = Math.max(top + 2, top + lastS * ROW - pad);
         const boxBot = Math.min(top + H - 2, top + (lastL + 1) * ROW + 8);
         const boxL = left - 10;
+        {
+          const cr = canvas.getBoundingClientRect();
+          hitRect = { l: cr.left + boxL, r: cr.left + right, t: cr.top + boxTop, b: cr.top + boxBot };
+        }
         if (st.showBox) {
           g.fillStyle = st.box;
           g.strokeStyle = '#363a45';
@@ -450,6 +471,20 @@ registerRendererLayer({
           if (st.showLabels) {
             pill(endS, `空單累計 ${fmtUsd(cumS[Math.max(0, lastS)])}`, st.shortTag, true);
             pill(endL, `多單累計 ${fmtUsd(cumL[Math.min(nRows - 1, lastL)])}`, st.longTag, false);
+          }
+        }
+
+        // 選取時：藍色外框＋四角小方塊（跟選取畫線一樣的感覺）
+        if (data.selected) {
+          g.strokeStyle = SELECT_COLOR;
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.roundRect?.(boxL, boxTop, right - boxL, boxBot - boxTop, 6) ?? g.rect(boxL, boxTop, right - boxL, boxBot - boxTop);
+          g.stroke();
+          for (const [hx, hy] of [[boxL, boxTop], [right, boxTop], [boxL, boxBot], [right, boxBot]]) {
+            g.fillStyle = '#131722';
+            g.fillRect(hx - 3.5, hy - 3.5, 7, 7);
+            g.strokeRect(hx - 3.5, hy - 3.5, 7, 7);
           }
         }
 
@@ -570,6 +605,13 @@ export function setupLiqmapBar({ chart, anchor }) {
   row.append(seg('win', Object.keys(WINDOWS)), seg('range', Object.keys(RANGES)), gear, x);
   bar.style.display = 'none';
   document.body.append(bar);
+  // 控制列上按右鍵：跟圖上一樣的「設定／隱藏／移除」選單
+  bar.addEventListener('contextmenu', (e) => {
+    const h = handle();
+    if (!h) return;
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, { kind: 'indicator', id: h.id, paneId: 'price' });
+  });
 
   // 位置：預設在圖的右上角（避開價格軸）；抓標題可以拖，位置記在這台瀏覽器
   let pos = null;

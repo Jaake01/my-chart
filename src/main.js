@@ -84,7 +84,8 @@ function persistSettings() {
 
 function stripState(state) {
   if (!state) return state;
-  return { ...state, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
+  // mcLook：已經套過一次預設外觀，之後使用者自己改的背景、格線顏色就照存檔的
+  return { ...state, mcLook: 1, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
 }
 
 // ---------------------------------------------------------------- 即時報價
@@ -296,8 +297,8 @@ const LOOK = {
   panes: { separatorColor: '#2a2e39' },
 };
 
-function applyLook() {
-  try { chart().renderer.applyConfig(LOOK); } catch (e) { console.warn('套用外觀失敗', e); }
+function applyLook(colors = true) {
+  if (colors) try { chart().renderer.applyConfig(LOOK); } catch (e) { console.warn('套用外觀失敗', e); }
   try { ws.active.setWatermarkVisible(false); } catch {}
   // 僅縮放價格圖表（跟 TradingView 同名選項）：自動縮放只看 K 棒，均線、畫線不會把上下範圍撐大、把 K 棒擠扁
   try { chart().renderer.set('scalePriceOnly', true); } catch {} // 拿掉畫面中間的大浮水印（左下 Vela 標記依授權保留）
@@ -503,8 +504,10 @@ function applyWorkspace(state) {
   state = migrateWorkspace(state);
   applying++;
   try {
-    ws.applyState(state);
-    applyLook(); // 舊存檔裡的外觀設定不算數，一律用 LOOK
+    const { mcLook, ...st } = state;
+    ws.applyState(st);
+    // 舊存檔（沒有 mcLook）的外觀設定不算數，先套一次 LOOK；之後使用者在設定裡改的顏色會存下來，不再蓋掉
+    applyLook(!mcLook);
   } catch (e) {
     console.warn('套用設定失敗', e);
   } finally {
@@ -663,11 +666,20 @@ ws.chart.ready().then(async () => {
   });
   // K 線、指標：滑鼠移上去變手指、點一下選取、點兩下開設定、右鍵選單（見 interact.js）
   setupInteraction({ chart, paneGeom, root: document.querySelector('#chart') });
-  ws.on('state:changed', () => {
+  const saveWorkspace = () => {
     if (applying) return;
     settings.workspace = stripState(ws.getState());
     persistSettings();
-  });
+  };
+  ws.on('state:changed', saveWorkspace);
+  // 在設定視窗改顏色、格線、字體等外觀，有時不會觸發 state:changed，這裡也存一次
+  let cfgTimer = null;
+  try {
+    chart().renderer.onConfigChanged?.(() => {
+      clearTimeout(cfgTimer);
+      cfgTimer = setTimeout(saveWorkspace, 500);
+    });
+  } catch {}
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
   frameView();
 
