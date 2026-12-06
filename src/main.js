@@ -3,6 +3,7 @@ import { registerLocale, registerWidgetAction, registerWidgetAttachment, registe
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues, COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
+import './candles.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
@@ -280,6 +281,7 @@ window.ws = ws; // 方便在 DevTools 除錯
 wrapIndicators(); // Vela 建立圖表時才註冊內建指標（RSI、MACD…），這時候才能替它們加上選取標記
 
 const chart = () => ws.chart;
+if (import.meta.env.DEV) window.__chart = chart; // 只在 npm run dev 時給測試用
 
 // ---------------------------------------------------------------- 外觀：盡量貼近 TradingView
 const LOOK = {
