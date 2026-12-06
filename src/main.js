@@ -2,7 +2,7 @@ import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues, COST_TYPE } from './indicators.js';
-import { LIQMAP_TYPE, createLiqMap } from './liqmap.js';
+import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
 import symbolList from '../symbols.json';
@@ -169,10 +169,8 @@ function toggleInd(type, name, c = chart()) {
   }
 }
 const toggleCost = (c) => toggleInd(COST_TYPE, '持有者成本', c);
-// 清算地圖是一個浮動視窗（不是畫在 K 線上），不分代號，一律看 BTC
-const liqMap = createLiqMap();
-liqMap.onChange = () => ws.refreshActions?.();
-const toggleLiqmap = () => { liqMap.toggle(); ws.refreshActions?.(); };
+// 清算地圖：疊在 K 線圖右側、跟價格軸對齊（見 liqmap.js）
+const toggleLiqmap = (c) => toggleInd(LIQMAP_TYPE, '清算地圖', c);
 registerWidgetAction({
   id: 'mc.cost',
   target: 'topbar',
@@ -192,8 +190,8 @@ registerWidgetAction({
   iconOnly: true,
   align: 'left',
   mobile: 'menu',
-  active: () => liqMap.isOpen(),
-  run: () => toggleLiqmap(),
+  active: (ctx) => !!findInd(ctx.chart, LIQMAP_TYPE),
+  run: (ctx) => toggleLiqmap(ctx.chart),
 });
 registerWidgetAction({
   id: 'mc.hide',
@@ -647,8 +645,7 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
-  // 舊版的清算熱力圖（畫在 K 線後面）已改成清算地圖視窗，存檔裡留著的就拿掉
-  setTimeout(() => { try { findInd(chart(), LIQMAP_TYPE)?.remove(); } catch {} }, 1500);
+  setupLiqmapBar({ chart, anchor: () => document.querySelector('#chart') });
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
 
