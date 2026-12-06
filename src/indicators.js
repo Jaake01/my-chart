@@ -6,7 +6,7 @@
 // Vela 內建的成交量是疊在主圖底部、沒有均量線，所以自己做一個放在副圖。
 // RSI、MACD 直接用 Vela 內建的 'rsi'、'macd'。
 
-import { registerNativeIndicator } from '@luxalgo/vela/plugin';
+import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 
 export const UP = '#089981';
 
@@ -181,14 +181,17 @@ registerNativeIndicator({
 // 只在 BTC 的圖上畫；其他代號加了也不會出現線。
 export const COST_TYPE = 'my.costbasis';
 const COST_LINES = [
-  { key: 'realized', name: '整體持有成本', color: '#ffb300' },
-  { key: 'sth', name: '短期持有者成本', color: '#ef5350' },
-  { key: 'lth', name: '長期持有者成本', color: '#42a5f5' },
+  { key: 'realized', name: '整體持有成本', tag: '整體成本', color: '#ffb300' },
+  { key: 'sth', name: '短期持有者成本', tag: '短期持有者', color: '#ef5350' },
+  { key: 'lth', name: '長期持有者成本', tag: '長期持有者', color: '#42a5f5' },
 ];
-const costSchema = COST_LINES.flatMap((d) => [
-  bool(`show_${d.key}`, `顯示${d.name}`, true),
-  color(`color_${d.key}`, `${d.name}顏色`, d.color),
-]);
+const costSchema = [
+  ...COST_LINES.flatMap((d) => [
+    bool(`show_${d.key}`, `顯示${d.name}`, true),
+    color(`color_${d.key}`, `${d.name}顏色`, d.color),
+  ]),
+  bool('tags', '線尾標示名稱', true, '樣式'),
+];
 
 let costData = null;
 function loadCost() {
@@ -215,7 +218,7 @@ function costValues(bars, rows, key) {
 registerNativeIndicator({
   type: COST_TYPE,
   title: 'BTC 持有者成本（整體／短期／長期）',
-  shortTitle: '持有者成本',
+  shortTitle: '持有者成本（整體／短期／長期）',
   paneHint: 'price',
   overlay: true,
   inputsSchema: () => costSchema,
@@ -230,20 +233,26 @@ registerNativeIndicator({
       if (!ctx || paused || !rows) return;
       const bars = ctx.bars();
       const series = [];
+      const tags = [];
       if (/BTC/i.test(ctx.symbol)) {
         for (const d of COST_LINES) {
           if (inputs[`show_${d.key}`] === false) continue;
+          const vals = costValues(bars, rows, d.key);
+          let last = vals.length - 1;
+          while (last >= 0 && vals[last] == null) last--;
+          if (last >= 0) tags.push({ text: d.tag, color: inputs[`color_${d.key}`] || d.color, i: last, v: vals[last] });
           series.push({
             id: `${ctx.id}-${d.key}`,
             title: d.name,
             paneId: '',
             kind: 'line',
-            points: points(bars, costValues(bars, rows, d.key)),
+            points: points(bars, vals),
             style: { color: inputs[`color_${d.key}`] || d.color, width: 2, lineStyle: 'solid' },
           });
         }
       }
       ctx.emit({ series });
+      ctx.pushData?.(inputs.tags === false ? null : { tags });
     };
     return {
       start(c, i) {
@@ -257,7 +266,51 @@ registerNativeIndicator({
       setInputs(i) { inputs = i; run(); },
       suspend() { paused = true; },
       resume() { paused = false; run(); },
-      stop() { ctx = null; },
+      stop() { ctx?.pushData?.(null); ctx = null; },
+    };
+  },
+});
+
+// 線尾的名稱標籤：「整體成本 51,892」，顏色跟線一樣；三個標籤太近時上下錯開
+registerRendererLayer({
+  id: COST_TYPE,
+  placement: 'top',
+  create: () => {
+    let canvas = null;
+    return {
+      mount(c) { canvas = c; },
+      render({ data, coords, scale, bounds }) {
+        if (!canvas) return;
+        const g = canvas.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        if (!data?.tags?.length) return;
+        const dpr = coords.dpr || 1;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const W = coords.width || canvas.width / dpr;
+        g.font = 'bold 11px -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
+        const H = 16;
+        const items = data.tags
+          .map((t) => {
+            const text = `${t.text} ${Math.round(t.v).toLocaleString('en-US')}`;
+            const w = g.measureText(text).width + 10;
+            const x = Math.min(W - w - 4, coords.logicalToX(t.i) + 8);
+            return { ...t, text, w, x, y: coords.priceToY(t.v, scale, bounds) - H / 2 };
+          })
+          .filter((t) => t.y > bounds.top - H && t.y < bounds.top + bounds.height && t.x > -t.w)
+          .sort((a, b) => a.y - b.y);
+        for (let k = 1; k < items.length; k++) items[k].y = Math.max(items[k].y, items[k - 1].y + H + 2);
+        for (const t of items) {
+          g.fillStyle = t.color;
+          g.beginPath();
+          g.roundRect?.(t.x, t.y, t.w, H, 3) ?? g.rect(t.x, t.y, t.w, H);
+          g.fill();
+          g.fillStyle = '#131722';
+          g.textAlign = 'left';
+          g.textBaseline = 'middle';
+          g.fillText(t.text, t.x + 5, t.y + H / 2 + 0.5);
+        }
+      },
     };
   },
 });
