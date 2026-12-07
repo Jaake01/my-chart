@@ -1,6 +1,6 @@
 // 固定範圍成交量分布（Vela 的 fixedrangevp 畫線）後面加一塊淺色底框，跟 TradingView 一樣。
 //
-// Vela 的這個工具本身沒有底色可以設，所以用一層畫在 K 線下面的 renderer layer：
+// Vela 的這個工具本身沒有底色可以設，所以用一層畫在 K 線下面的 renderer layer（顏色在 FRVP 設定視窗的「底框」，見 vite.config.js）：
 // 每次重畫時找出所有 fixedrangevp 畫線，依兩端的時間抓這段 K 棒的最高、最低價，畫一個半透明方框。
 
 import { registerRendererLayer } from '@luxalgo/vela/plugin';
@@ -28,7 +28,6 @@ export function registerFrvpBox(getChart) {
           const boxes = list.filter((d) => d.type === 'fixedrangevp' && d.visible !== false && d.anchors?.length >= 2);
           if (!boxes.length || !bars?.length) return;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = FRVP_BOX_COLOR;
           for (const d of boxes) {
             const t0 = Math.min(d.anchors[0].time, d.anchors[1].time);
             const t1 = Math.max(d.anchors[0].time, d.anchors[1].time);
@@ -46,6 +45,7 @@ export function registerFrvpBox(getChart) {
             const y0 = coords.priceToY(hi, scale, bounds);
             const y1 = coords.priceToY(lo, scale, bounds);
             if (![x0, x1, y0, y1].every(Number.isFinite)) continue;
+            ctx.fillStyle = d.props?.boxColor || FRVP_BOX_COLOR; // FRVP 設定視窗裡的「底框」顏色
             ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
           }
         },

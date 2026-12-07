@@ -32,7 +32,7 @@ const monthTicks = () => ({
   },
 });
 
-// 固定範圍成交量分布（FRVP）的 VAH／VAL／POC／發展中 POC／發展中價值區：每條線可以各自選粗細。
+// 固定範圍成交量分布（FRVP）的 VAH／VAL／POC／發展中 POC／發展中價值區：每條線可以各自選粗細；底框可以選顏色。
 // Vela 的設定視窗只有開關、顏色、線型，粗細全部共用同一個 style.lineWidth，所以建置時改兩處：
 //   1. 設定視窗每一列在線型選單前面加一個粗細選單（存在 frvp.vahWidth 等欄位，跟著畫線一起存檔、同步）
 //   2. 畫線時用各自的粗細；沒設過的維持原本的寬度
@@ -57,6 +57,9 @@ const FRVP_WIDTH_PATCHES = [
   ['"pocColor", "pocStyle");', '"pocColor", "pocStyle", "pocWidth");'],
   ['"developingPocColor", "developingPocStyle");', '"developingPocColor", "developingPocStyle", "developingPocWidth");'],
   ['"developingVaColor", "developingVaStyle");', '"developingVaColor", "developingVaStyle", "developingVaWidth");'],
+  // 後面那塊淺色底框（frvpBox.js 畫的）的顏色，存在 frvp.boxColor；顏色可以調透明度，調到全透明就等於不顯示
+  ['get: () => styleOf()[path],', 'get: () => styleOf()[path] ?? (path === "boxColor" ? "rgba(120, 144, 200, 0.10)" : void 0),'],
+  ['colorRow(t10(TEXT8.valueAreaDown), "vaDownColor");', 'colorRow(t10(TEXT8.valueAreaDown), "vaDownColor"); colorRow("底框", "boxColor");'],
 ];
 const frvpWidths = () => ({
   name: 'vela-frvp-widths',
