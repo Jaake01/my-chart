@@ -7,6 +7,7 @@
 // RSI、MACD 直接用 Vela 內建的 'rsi'、'macd'。
 
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
+import { lineInputs, fillInput, textInputs, lineOf } from './styleInputs.js';
 
 export const UP = '#089981';
 
@@ -49,7 +50,6 @@ const points = (bars, values, colors) =>
 
 const int = (key, title, defval, group = '設定') => ({ key, title, type: 'int', defval, min: 1, max: 5000, step: 1, group });
 const bool = (key, title, defval, group = '設定') => ({ key, title, type: 'bool', defval, group });
-const color = (key, title, defval) => ({ key, title, type: 'color', defval, group: '樣式' });
 
 /** 共用的生命週期：start / onBars / setInputs 都重算一次 */
 function makeIndicator(compute) {
@@ -87,7 +87,7 @@ export const MA_DEFAULTS = [
 const maSchema = MA_DEFAULTS.flatMap((d, i) => [
   bool(`show${i + 1}`, `顯示 MA${i + 1}（${d.name}）`, true),
   int(`len${i + 1}`, `MA${i + 1} 週期`, d.len),
-  color(`color${i + 1}`, `MA${i + 1} 顏色`, d.color),
+  ...lineInputs(`ma${i + 1}`, `MA${i + 1}（${d.name}）`, { color: d.color, colorKey: `color${i + 1}` }),
 ]);
 
 registerNativeIndicator({
@@ -115,7 +115,7 @@ registerNativeIndicator({
         paneId: '',
         kind: 'line',
         points: points(bars, vals),
-        style: { color: inp[`color${n}`] || d.color, width: 1, lineStyle: 'solid' },
+        style: lineOf(inp, `ma${n}`, { color: d.color }, `color${n}`),
       });
     });
     remember(id, bars, lines);
@@ -127,9 +127,10 @@ registerNativeIndicator({
 const volSchema = [
   int('maLength', '均量週期', 20),
   bool('showMa', '顯示均量線', true),
-  color('upColor', '上漲', UP),
-  color('downColor', '下跌', DOWN),
-  color('maColor', '均量線', '#2962ff'),
+  fillInput('upColor', '上漲量柱', UP),
+  fillInput('downColor', '下跌量柱', DOWN),
+  { key: 'barOpacity', title: '量柱不透明度（%）', type: 'int', defval: 70, min: 10, max: 100, step: 5, group: '塗色', tab: '樣式' },
+  ...lineInputs('ma', '均量線', { color: '#2962ff', colorKey: 'maColor' }),
 ];
 
 registerNativeIndicator({
@@ -146,7 +147,9 @@ registerNativeIndicator({
     const up = inp.upColor || UP;
     const down = inp.downColor || DOWN;
     // 跟 TradingView 一樣：收盤 >= 開盤為上漲色
-    const colors = bars.map((b) => (b.close >= b.open ? up : down) + 'b3');
+    const alpha = Math.round(Math.max(10, Math.min(100, Number(inp.barOpacity) || 70)) * 2.55).toString(16).padStart(2, '0');
+    const withAlpha = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + alpha : c); // 已經自帶透明度的顏色就照用
+    const colors = bars.map((b) => withAlpha(b.close >= b.open ? up : down));
     const series = [
       {
         id: `${id}-vol`,
@@ -168,7 +171,7 @@ registerNativeIndicator({
         paneId: '',
         kind: 'line',
         points: points(bars, ma),
-        style: { color: inp.maColor || '#2962ff', width: 1, lineStyle: 'solid' },
+        style: lineOf(inp, 'ma', { color: '#2962ff' }, 'maColor'),
       });
     }
     remember(id, bars, lines);
@@ -188,9 +191,10 @@ const COST_LINES = [
 const costSchema = [
   ...COST_LINES.flatMap((d) => [
     bool(`show_${d.key}`, `顯示${d.name}`, true),
-    color(`color_${d.key}`, `${d.name}顏色`, d.color),
+    ...lineInputs(`line_${d.key}`, d.name, { color: d.color, width: 2, colorKey: `color_${d.key}` }),
   ]),
-  bool('tags', '線尾標示名稱', true, '樣式'),
+  { ...bool('tags', '線尾標示名稱', true, '文字'), tab: '樣式' },
+  ...textInputs('tagText', '線尾標籤文字', { color: '#131722', size: 11 }),
 ];
 
 let costData = null;
@@ -247,12 +251,12 @@ registerNativeIndicator({
             paneId: '',
             kind: 'line',
             points: points(bars, vals),
-            style: { color: inputs[`color_${d.key}`] || d.color, width: 2, lineStyle: 'solid' },
+            style: lineOf(inputs, `line_${d.key}`, { color: d.color, width: 2 }, `color_${d.key}`),
           });
         }
       }
       ctx.emit({ series });
-      ctx.pushData?.(inputs.tags === false ? null : { tags });
+      ctx.pushData?.(inputs.tags === false ? null : { tags, textColor: inputs.tagTextColor || '#131722', textSize: Number(inputs.tagTextSize) || 11 });
     };
     return {
       start(c, i) {
@@ -288,8 +292,9 @@ registerRendererLayer({
         const dpr = coords.dpr || 1;
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         const W = coords.width || canvas.width / dpr;
-        g.font = 'bold 11px -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
-        const H = 16;
+        const size = data.textSize || 11;
+        g.font = `bold ${size}px -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif`;
+        const H = size + 5;
         const items = data.tags
           .map((t) => {
             const text = `${t.text} ${Math.round(t.v).toLocaleString('en-US')}`;
@@ -305,7 +310,7 @@ registerRendererLayer({
           g.beginPath();
           g.roundRect?.(t.x, t.y, t.w, H, 3) ?? g.rect(t.x, t.y, t.w, H);
           g.fill();
-          g.fillStyle = '#131722';
+          g.fillStyle = data.textColor || '#131722';
           g.textAlign = 'left';
           g.textBaseline = 'middle';
           g.fillText(t.text, t.x + 5, t.y + H / 2 + 0.5);

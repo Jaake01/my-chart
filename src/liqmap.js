@@ -19,6 +19,7 @@ import * as prefs from './prefs.js';
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 import { registerOverlayHit, showMenu } from './interact.js';
 import { SELECT_COLOR } from './selection.js';
+import { lineInputs, fillInput, textInputs, lineOf, applyDash } from './styleInputs.js';
 
 // 圖上那一塊的位置（client 座標），讓 interact.js 判斷滑鼠有沒有指到 → 手指游標、點選、雙擊開設定、右鍵選單
 let hitRect = null;
@@ -208,14 +209,24 @@ function styleOf(inp) {
   return {
     longBar: rgba(long, op('barOpacity', 80)),
     shortBar: rgba(short, op('barOpacity', 80)),
-    longLine: rgba(long, 1),
-    shortLine: rgba(short, 1),
-    longFill: rgba(long, 0.16),
-    shortFill: rgba(short, 0.16),
-    longTag: rgba(long, 0.95),
-    shortTag: rgba(short, 0.95),
-    price: rgba(inp.priceColor || '#2962ff', 0.9),
+    // 累計線、累計區域、標籤底色、刻度、文字：各自在「樣式」分頁可以改（見 styleInputs.js）
+    cumLong: lineOf(inp, 'cumLong', { color: long, width: 2 }),
+    cumShort: lineOf(inp, 'cumShort', { color: short, width: 2 }),
+    longFill: inp.cumLongFill || rgba(long, 0.16),
+    shortFill: inp.cumShortFill || rgba(short, 0.16),
+    longTag: inp.longTagBg || rgba(long, 0.95),
+    shortTag: inp.shortTagBg || rgba(short, 0.95),
+    tagText: inp.tagTextColor || '#ffffff',
+    tagSize: Number(inp.tagTextSize) || 11,
+    priceLine: lineOf(inp, 'price', { color: '#2962ff', style: 'dashed' }),
     box: rgba(inp.boxColor || '#131722', op('boxOpacity', 86)),
+    boxBorder: lineOf(inp, 'boxBorder', { color: '#363a45' }),
+    axisGrid: lineOf(inp, 'axisGrid', { color: 'rgba(120,123,134,.18)' }),
+    axisText: inp.axisTextColor || '#787b86',
+    axisSize: Number(inp.axisTextSize) || 10,
+    tipBg: inp.tipBg || 'rgba(30,34,45,.95)',
+    tipText: inp.tipTextColor || '#d1d4dc',
+    tipSize: Number(inp.tipTextSize) || 11,
     showBox: inp.showBox !== false,
     showLabels: inp.showLabels !== false,
     showAxis: inp.showAxis !== false,
@@ -230,7 +241,7 @@ let latest = null;
 const listeners = new Set();
 const publish = (v) => { latest = v; for (const f of listeners) f(v); };
 
-const color = (key, title, defval) => ({ key, title, type: 'color', defval, group: '顏色' });
+const color = (key, title, defval) => ({ key, title, type: 'color', defval, group: '橫條與底框', tab: '樣式' });
 const bool = (key, title, defval, group = '顯示') => ({ key, title, type: 'bool', defval, group });
 const int = (key, title, defval, min, max, step, group) => ({ key, title, type: 'int', defval, min, max, step, group });
 const schema = [
@@ -238,10 +249,22 @@ const schema = [
   { key: 'range', title: '價格範圍', type: 'string', defval: '全部', options: Object.keys(RANGES), group: '清算地圖' },
   color('longColor', '多單顏色', '#f23645'),
   color('shortColor', '空單顏色', '#22ab94'),
-  color('priceColor', '現價線顏色', '#2962ff'),
   color('boxColor', '底框顏色', '#131722'),
-  int('barOpacity', '橫條不透明度（%）', 80, 10, 100, 5, '顏色'),
-  int('boxOpacity', '底框不透明度（%）', 86, 0, 100, 5, '顏色'),
+  { ...int('barOpacity', '橫條不透明度（%）', 80, 10, 100, 5, '橫條與底框'), tab: '樣式' },
+  { ...int('boxOpacity', '底框不透明度（%）', 86, 0, 100, 5, '橫條與底框'), tab: '樣式' },
+  ...lineInputs('boxBorder', '底框邊框', { color: '#363a45' }),
+  ...lineInputs('cumLong', '多單累計線', { color: '#f23645', width: 2 }),
+  ...lineInputs('cumShort', '空單累計線', { color: '#22ab94', width: 2 }),
+  ...lineInputs('price', '現價線', { color: '#2962ff', style: 'dashed' }),
+  ...lineInputs('axisGrid', '刻度格線', { color: '#787b862e' }),
+  fillInput('cumLongFill', '多單累計區域', '#f2364529'),
+  fillInput('cumShortFill', '空單累計區域', '#22ab9429'),
+  fillInput('longTagBg', '多單累計標籤底色', '#f23645f2'),
+  fillInput('shortTagBg', '空單累計標籤底色', '#22ab94f2'),
+  fillInput('tipBg', '滑鼠提示底色', '#1e222df2'),
+  ...textInputs('tagText', '累計標籤文字', { color: '#ffffff', size: 11 }),
+  ...textInputs('axisText', '刻度文字', { color: '#787b86', size: 10 }),
+  ...textInputs('tipText', '滑鼠提示文字', { color: '#d1d4dc', size: 11 }),
   int('width', '寬度（佔畫面 %）', 30, 10, 80, 5, '顯示'),
   bool('showCum', '顯示累計線', true),
   bool('showLabels', '顯示累計總額標籤', true),
@@ -391,25 +414,30 @@ registerRendererLayer({
         }
         if (st.showBox) {
           g.fillStyle = st.box;
-          g.strokeStyle = '#363a45';
-          g.lineWidth = 1;
           g.beginPath();
           g.roundRect?.(boxL, boxTop, right - boxL, boxBot - boxTop, 6) ?? g.rect(boxL, boxTop, right - boxL, boxBot - boxTop);
           g.fill();
+          g.strokeStyle = st.boxBorder.color;
+          g.lineWidth = st.boxBorder.width;
+          applyDash(g, st.boxBorder.lineStyle, st.boxBorder.width);
           g.stroke();
+          g.setLineDash([]);
         }
 
         // 累計量的刻度（框的上緣）：右邊是 0，往左越多
         if (data.showCum && st.showAxis) {
           const ticks = 4;
-          g.font = `10px ${FONT}`;
+          g.font = `${st.axisSize}px ${FONT}`;
           g.textBaseline = 'top';
           g.textAlign = 'center';
           for (let i = 1; i <= ticks; i++) {
             const x = right - (zoneW * i) / ticks;
-            g.strokeStyle = 'rgba(120,123,134,.18)';
+            g.strokeStyle = st.axisGrid.color;
+            g.lineWidth = st.axisGrid.width;
+            applyDash(g, st.axisGrid.lineStyle, st.axisGrid.width);
             g.beginPath(); g.moveTo(Math.round(x) + 0.5, boxTop + 16); g.lineTo(Math.round(x) + 0.5, boxBot - 2); g.stroke();
-            g.fillStyle = '#787b86';
+            g.setLineDash([]);
+            g.fillStyle = st.axisText;
             g.fillText(fmtUsd((maxCum * i) / ticks), x, boxTop + 4);
           }
         }
@@ -431,7 +459,7 @@ registerRendererLayer({
 
         // 累計線＋底下塗色：一眼看出多單、空單的總量差多少
         if (data.showCum) {
-          const curve = (cum, from, to, step, color, fill) => {
+          const curve = (cum, from, to, step, line, fill) => {
             const pts = [];
             for (let r = from; step > 0 ? r <= to : r >= to; r += step) pts.push([right - (cum[r] / maxCum) * zoneW, yOfRow(r)]);
             if (!pts.length) return;
@@ -445,29 +473,32 @@ registerRendererLayer({
             g.beginPath();
             g.moveTo(right, pts[0][1]);
             for (const [x, y] of pts) g.lineTo(x, y);
-            g.strokeStyle = color;
-            g.lineWidth = 2;
+            g.strokeStyle = line.color;
+            g.lineWidth = line.width;
+            applyDash(g, line.lineStyle, line.width);
             g.stroke();
+            g.setLineDash([]);
             return pts.at(-1);
           };
-          const endL = lastL > pr ? curve(cumL, Math.max(0, pr), Math.min(nRows - 1, lastL), 1, st.longLine, st.longFill) : null;
-          const endS = lastS < pr ? curve(cumS, Math.min(nRows - 1, pr), Math.max(0, lastS), -1, st.shortLine, st.shortFill) : null;
+          const endL = lastL > pr ? curve(cumL, Math.max(0, pr), Math.min(nRows - 1, lastL), 1, st.cumLong, st.longFill) : null;
+          const endS = lastS < pr ? curve(cumS, Math.min(nRows - 1, pr), Math.max(0, lastS), -1, st.cumShort, st.shortFill) : null;
           // 線尾的總量標籤（有底色，比較好讀）
           const pill = (pt, text, color, above) => {
             if (!pt) return;
-            g.font = `bold 11px ${FONT}`;
+            g.font = `bold ${st.tagSize}px ${FONT}`;
             const w = g.measureText(text).width + 12;
+            const ph = st.tagSize + 5;
             // 放在線尾的左邊；左邊放不下就放到框外面（框的左邊）
             const x = pt[0] - w - 6;
-            const y = Math.max(top + 2, Math.min(top + H - 18, pt[1] - 8 + (above ? -2 : 2)));
+            const y = Math.max(top + 2, Math.min(top + H - ph - 2, pt[1] - ph / 2 + (above ? -2 : 2)));
             g.fillStyle = color;
             g.beginPath();
-            g.roundRect?.(x, y, w, 16, 3) ?? g.rect(x, y, w, 16);
+            g.roundRect?.(x, y, w, ph, 3) ?? g.rect(x, y, w, ph);
             g.fill();
-            g.fillStyle = '#fff';
+            g.fillStyle = st.tagText;
             g.textAlign = 'left';
             g.textBaseline = 'middle';
-            g.fillText(text, x + 6, y + 8.5);
+            g.fillText(text, x + 6, y + ph / 2 + 0.5);
           };
           if (st.showLabels) {
             pill(endS, `空單累計 ${fmtUsd(cumS[Math.max(0, lastS)])}`, st.shortTag, true);
@@ -491,9 +522,9 @@ registerRendererLayer({
 
         // 現價那一條
         if (st.showPrice) {
-          g.strokeStyle = st.price;
-          g.setLineDash([4, 3]);
-          g.lineWidth = 1;
+          g.strokeStyle = st.priceLine.color;
+          g.lineWidth = st.priceLine.width;
+          applyDash(g, st.priceLine.lineStyle, st.priceLine.width);
           g.beginPath(); g.moveTo(boxL, Math.round(yPrice) + 0.5); g.lineTo(right, Math.round(yPrice) + 0.5); g.stroke();
           g.setLineDash([]);
         }
@@ -512,16 +543,18 @@ registerRendererLayer({
             `${isLong ? '多單' : '空單'}清算 ${fmtUsd(amt)}`,
             `${isLong ? '跌' : '漲'}到這裡累計 ${fmtUsd(cum)}`,
           ];
-          g.font = '11px -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
+          g.font = `${st.tipSize}px ${FONT}`;
+          const lh = st.tipSize + 3;
+          const th = lh * 3 + 6;
           const tw = Math.max(...lines.map((x) => g.measureText(x).width)) + 14;
           const tx = Math.max(4, right - zoneW - tw - 8);
-          const ty = Math.min(top + H - 50, Math.max(top + 2, cursor.y - 24));
-          g.fillStyle = 'rgba(30,34,45,.95)';
-          g.fillRect(tx, ty, tw, 48);
-          g.fillStyle = '#d1d4dc';
+          const ty = Math.min(top + H - th - 2, Math.max(top + 2, cursor.y - 24));
+          g.fillStyle = st.tipBg;
+          g.fillRect(tx, ty, tw, th);
+          g.fillStyle = st.tipText;
           g.textAlign = 'left';
           g.textBaseline = 'top';
-          lines.forEach((x, k) => g.fillText(x, tx + 7, ty + 5 + k * 14));
+          lines.forEach((x, k) => g.fillText(x, tx + 7, ty + 4 + k * lh));
           g.fillStyle = isLong ? st.longTag : st.shortTag;
           g.fillRect(right - zoneW, top + r * ROW, zoneW, 1);
         }
