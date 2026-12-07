@@ -687,7 +687,7 @@ export function setupLiqmapBar({ chart, anchor }) {
 
   const render = (v) => {
     const on = !!handle();
-    const show = on && v !== null;
+    const show = on && v !== null && !v?.notBtc; // 不是 BTC 就整條藏起來（沒有資料可以顯示）
     bar.style.display = show ? '' : 'none';
     if (!show) return;
     const inp = handle()?.inputValues() ?? {};
