@@ -12,6 +12,7 @@ import { startLiveSummary } from './binanceLive.js';
 import { watchStock } from './stockLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists, allSymbolsIn, isSection } from './watchlist.js';
 import * as store from './store.js';
+import * as prefs from './prefs.js';
 import { registerFrvpBox } from './frvpBox.js';
 import { setupFavbar } from './favbar.js';
 
@@ -64,7 +65,7 @@ function normalizeSettings(s) {
   const inLists = new Set(allSymbolsIn(watchlists));
   const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !inLists.has(x));
   watchlists.lists[0].items.push(...added);
-  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS, favTools: Array.isArray(s?.favTools) ? s.favTools : null }, added: added.length > 0 };
+  return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS, favTools: Array.isArray(s?.favTools) ? s.favTools : null, prefs: s?.prefs ?? null }, added: added.length > 0 };
 }
 
 let settings;
@@ -73,12 +74,16 @@ let applying = 0; // 套用設定中，不要回頭存檔
 function persistSettings() {
   if (applying) return;
   const legacy = settings.watchlists.lists[0].items.filter((x) => !isSection(x));
-  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known, favTools: settings.favTools });
+  store.saveSettings({ watchlists: settings.watchlists, watchlist: legacy, workspace: settings.workspace, known: settings.known, favTools: settings.favTools, prefs: prefs.all() });
 }
 
 {
   const { next, added } = normalizeSettings(store.loadSettingsLocal());
   settings = next;
+  // 縮放、價格範圍、副圖高度、工具列位置也跟設定一起存（舊版只存在這台瀏覽器，第一次讀進來）。
+  // 搬家本身不存檔：存檔會更新時間戳記，可能讓這台舊的版面蓋掉雲端較新的設定；下次真的改東西時才一起存。
+  prefs.init(settings.prefs);
+  prefs.bindSave(persistSettings);
   if (added || !store.loadSettingsLocal()?.watchlists) persistSettings();
 }
 
@@ -307,14 +312,13 @@ function applyLook(colors = true) {
 // 一開啟、換代號、換週期時，畫面顯示多少根 K 棒（跟 TradingView 預設差不多，K 棒才夠粗）
 const VIEW_BARS = { D: 150, W: 150, M: 120 };
 const TF_MS = { D: 86_400_000, W: 7 * 86_400_000, M: 30.44 * 86_400_000 };
-// 記住最後的畫面（K 棒寬度＋右邊留多少空白），存在這台瀏覽器：重新整理、換代號都維持同一個畫面（跟 TradingView 一樣）。
+// 記住最後的畫面（K 棒寬度＋右邊留多少空白），跟設定一起同步到雲端（prefs.js）：重新整理、換代號都維持同一個畫面（跟 TradingView 一樣）。
 // 日／週／月各記一份（K 棒寬度差很多），所有代號共用。
 // 記的是 Vela 內部的 barSpacing（每根 K 棒幾 px）和 rightOffset（最新 K 棒右邊空幾根），
 // 不能用 getVisibleRange：它的右邊界最多只到最後一根 K 棒，右邊留的空白會被吃掉。
-// 手機和電腦螢幕寬度不同，舒服的縮放也不同，所以不同步到雲端。
-const ZOOM_KEY = 'my-chart:zoom2';
-let zoomMemo = {};
-try { zoomMemo = JSON.parse(localStorage.getItem(ZOOM_KEY) || '{}') || {}; } catch {}
+// 使用者要求電腦、手機都同步同一份（2026-12）。
+let zoomMemo = prefs.get('zoom', {});
+prefs.onChange('zoom', (v) => { zoomMemo = v ?? {}; });
 const tfKeyOf = () => {
   const tf = String(chart().market?.timeframe ?? '1D').replace(/^1/, '');
   return tf === 'W' ? 'W' : tf === 'M' ? 'M' : 'D';
@@ -331,7 +335,7 @@ function rememberZoom() {
     const old = zoomMemo[k];
     if (old && old.sp === memo.sp && old.ro === memo.ro) return;
     zoomMemo[k] = memo;
-    try { localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemo)); } catch {}
+    prefs.set('zoom', zoomMemo);
   }, 600);
 }
 
@@ -370,11 +374,10 @@ async function frameView() {
 // 先自動對好一次範圍，再把「自動」取消。之後想要自動：雙擊價格軸、點價格軸右下的 A，或按 0。
 let freezeTimer = null;
 
-// 上下的縮放（價格範圍）：每一檔、每個週期各記一份（BTC 8 萬和 ETH 1,400 不能共用），存在這台瀏覽器。
+// 上下的縮放（價格範圍）：每一檔、每個週期各記一份（BTC 8 萬和 ETH 1,400 不能共用），同步到雲端。
 // Vela 沒有公開的 API 讀寫價格範圍，用它內部的 scene.panes 裡價格窗格的 manualScale（關掉自動時固定的範圍）。
-const PRICE_KEY = 'my-chart:price';
-let priceMemo = {};
-try { priceMemo = JSON.parse(localStorage.getItem(PRICE_KEY) || '{}') || {}; } catch {}
+let priceMemo = prefs.get('price', {});
+prefs.onChange('price', (v) => { priceMemo = v ?? {}; });
 function sceneRenderer() {
   try {
     const r = chart().renderer.renderer;
@@ -398,7 +401,7 @@ function rememberPrice() {
     const memo = m && Number.isFinite(m.min) && Number.isFinite(m.max) ? { min: m.min, max: m.max } : 'auto';
     if (JSON.stringify(priceMemo[vk]) === JSON.stringify(memo)) return;
     priceMemo[vk] = memo;
-    try { localStorage.setItem(PRICE_KEY, JSON.stringify(priceMemo)); } catch {}
+    prefs.set('price', priceMemo);
   }, 600);
 }
 /** 套用記住的價格範圍；回傳 false 表示沒記過（要自動對一次） */
@@ -582,9 +585,8 @@ function applyWorkspace(state) {
 
 // 主圖、副圖的高度比例：拖分隔線調過的要記住（Vela 的存檔不含高度）。
 // 用窗格裡第一個指標的種類當名字（price、my.volume、rsi、macd…），窗格 id 每次可能不同。
-const PANE_KEY = 'my-chart:panes';
-let paneMemo = null;
-try { paneMemo = JSON.parse(localStorage.getItem(PANE_KEY) || 'null'); } catch {}
+let paneMemo = prefs.get('panes', null);
+prefs.onChange('panes', (v) => { paneMemo = v ?? null; if (panesReady) restorePanes(); });
 let panesReady = false;
 function paneSig(pane) {
   if (pane.kind === 'price') return 'price';
@@ -601,7 +603,7 @@ function rememberPanes() {
     for (const pane of chart().panes.list()) if (Number.isFinite(pane.heightWeight)) memo[paneSig(pane)] = pane.heightWeight;
     if (JSON.stringify(memo) === JSON.stringify(paneMemo)) return;
     paneMemo = memo;
-    try { localStorage.setItem(PANE_KEY, JSON.stringify(memo)); } catch {}
+    prefs.set('panes', memo);
   }, 600);
 }
 function restorePanes() {
@@ -653,6 +655,7 @@ function importJson() {
       const n = store.importAll(data);
       settings = normalizeSettings({ ...settings, ...(store.loadSettingsLocal() ?? {}) }).next;
       if (settings.workspace) applyWorkspace(settings.workspace);
+      prefs.applyRemote(settings.prefs);
       refreshWatchlist();
       await loadDrawingsFor(symbolOf(chart().market?.symbol));
       toast(`已匯入 ${n} 個代號的畫線`);
@@ -811,6 +814,7 @@ ws.chart.ready().then(async () => {
     settings = merged.next;
     if (changed && settings.workspace) applyWorkspace(settings.workspace);
     if (settings.favTools) try { chart().drawings.setFavorites(settings.favTools); } catch {}
+    prefs.applyRemote(remote.prefs);
     if (merged.added) persistSettings();
     refreshWatchlist();
   };
