@@ -90,7 +90,8 @@ function persistSettings() {
 function stripState(state) {
   if (!state) return state;
   // mcLook：已經套過一次預設外觀，之後使用者自己改的背景、格線顏色就照存檔的
-  return { ...state, mcLook: 1, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
+  // mcBase：已經套過一次「預設只有 K 線＋成交量」，之後使用者自己加的 RSI、MACD、改的圖表類型就照存檔的
+  return { ...state, mcLook: 1, mcBase: 1, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
 }
 
 // ---------------------------------------------------------------- 即時報價
@@ -552,7 +553,30 @@ function onDrawingChange() {
 
 // ---------------------------------------------------------------- 設定：套用與儲存
 /** 舊存檔的圖表代號（TWD=X）換成目前的 ticker（美元／台幣） */
+// 預設圖表＝K 線＋ Vela 內建成交量（疊在主圖底部）。舊存檔（沒有 mcBase）只轉換這一次：
+// 當年預設加上的 RSI、MACD 拿掉，自己寫的成交量副圖（my.volume）換成內建的 volume，圖表類型改回 K 線。
+const OLD_DEFAULT_PANES = new Set(['rsi', 'macd']);
+const typeOfNative = (n) => (typeof n === 'string' ? n : n?.type);
+function toBaseLayout(state) {
+  if (!state?.charts || state.mcBase) return state;
+  return {
+    ...state,
+    mcBase: 1,
+    charts: state.charts.map((c) => {
+      const natives = c.indicators?.natives;
+      return {
+        ...c,
+        priceStyle: 'candles',
+        ...(natives ? { indicators: { ...c.indicators, natives: [...new Set(natives
+          .filter((n) => !OLD_DEFAULT_PANES.has(typeOfNative(n)))
+          .map((n) => (typeOfNative(n) === 'my.volume' ? 'volume' : n)))] } } : {}),
+      };
+    }),
+  };
+}
+
 function migrateWorkspace(state) {
+  state = toBaseLayout(state);
   if (!state?.charts) return state;
   return {
     ...state,
@@ -571,7 +595,7 @@ function applyWorkspace(state) {
   state = migrateWorkspace(state);
   applying++;
   try {
-    const { mcLook, ...st } = state;
+    const { mcLook, mcBase, ...st } = state;
     ws.applyState(st);
     // 舊存檔（沒有 mcLook）的外觀設定不算數，先套一次 LOOK；之後使用者在設定裡改的顏色會存下來，不再蓋掉
     applyLook(!mcLook);
@@ -619,12 +643,9 @@ function restorePanes() {
 }
 
 function addDefaultIndicators() {
-  // 副圖由上到下：成交量＋均量、RSI(14)、MACD(12,26,9)。主圖預設不疊指標（MA 從指標選單打開）。
-  chart().addNativeIndicator('my.volume');
-  chart().addNativeIndicator('rsi');
-  chart().addNativeIndicator('macd');
-  // 主圖佔大部分高度（副圖各佔 1 份），之後可以拖曳分隔線調整
-  setTimeout(() => { try { chart().panes.setHeightWeight('price', 6); } catch {} }, 500);
+  // 預設：K 線＋ Vela 內建成交量（疊在主圖底部，沒有副圖）。RSI、MACD、MA、自訂成交量（含均量）等從指標選單自己加。
+  try { chart().renderer.set('priceStyle', 'candles'); } catch {}
+  chart().addNativeIndicator('volume');
 }
 
 // ---------------------------------------------------------------- 匯出 / 匯入 / 登入
@@ -754,7 +775,7 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
-  setTimeout(restorePanes, 800); // 在預設的 6:1:1:1 之後套用記住的高度
+  setTimeout(restorePanes, 800); // 套用記住的窗格高度
   setupLiqmapBar({ chart, anchor: () => document.querySelector('#chart') });
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
