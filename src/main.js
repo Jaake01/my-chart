@@ -553,8 +553,10 @@ function onDrawingChange() {
 
 // ---------------------------------------------------------------- 設定：套用與儲存
 /** 舊存檔的圖表代號（TWD=X）換成目前的 ticker（美元／台幣） */
-// 預設圖表＝K 線＋成交量。舊存檔（沒有 mcBase）裡當年預設加上的 RSI、MACD 拿掉、圖表類型改回 K 線，只做這一次。
+// 預設圖表＝K 線＋ Vela 內建成交量（疊在主圖底部）。舊存檔（沒有 mcBase）只轉換這一次：
+// 當年預設加上的 RSI、MACD 拿掉，自己寫的成交量副圖（my.volume）換成內建的 volume，圖表類型改回 K 線。
 const OLD_DEFAULT_PANES = new Set(['rsi', 'macd']);
+const typeOfNative = (n) => (typeof n === 'string' ? n : n?.type);
 function toBaseLayout(state) {
   if (!state?.charts || state.mcBase) return state;
   return {
@@ -565,7 +567,9 @@ function toBaseLayout(state) {
       return {
         ...c,
         priceStyle: 'candles',
-        ...(natives ? { indicators: { ...c.indicators, natives: natives.filter((n) => !OLD_DEFAULT_PANES.has(typeof n === 'string' ? n : n?.type)) } } : {}),
+        ...(natives ? { indicators: { ...c.indicators, natives: [...new Set(natives
+          .filter((n) => !OLD_DEFAULT_PANES.has(typeOfNative(n)))
+          .map((n) => (typeOfNative(n) === 'my.volume' ? 'volume' : n)))] } } : {}),
       };
     }),
   };
@@ -639,11 +643,9 @@ function restorePanes() {
 }
 
 function addDefaultIndicators() {
-  // 預設：主圖 K 線，副圖只有成交量＋均量。RSI、MACD、MA 等從指標選單自己加。
+  // 預設：K 線＋ Vela 內建成交量（疊在主圖底部，沒有副圖）。RSI、MACD、MA、自訂成交量（含均量）等從指標選單自己加。
   try { chart().renderer.set('priceStyle', 'candles'); } catch {}
-  chart().addNativeIndicator('my.volume');
-  // 主圖佔大部分高度（成交量佔 1 份），之後可以拖曳分隔線調整
-  setTimeout(() => { try { chart().panes.setHeightWeight('price', 6); } catch {} }, 500);
+  chart().addNativeIndicator('volume');
 }
 
 // ---------------------------------------------------------------- 匯出 / 匯入 / 登入
@@ -773,7 +775,7 @@ ws.chart.ready().then(async () => {
 
   if (settings.workspace) applyWorkspace(settings.workspace);
   else addDefaultIndicators();
-  setTimeout(restorePanes, 800); // 在預設的 6:1 之後套用記住的高度
+  setTimeout(restorePanes, 800); // 套用記住的窗格高度
   setupLiqmapBar({ chart, anchor: () => document.querySelector('#chart') });
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
