@@ -32,9 +32,48 @@ const monthTicks = () => ({
   },
 });
 
+// 固定範圍成交量分布（FRVP）的 VAH／VAL／POC／發展中 POC／發展中價值區：每條線可以各自選粗細。
+// Vela 的設定視窗只有開關、顏色、線型，粗細全部共用同一個 style.lineWidth，所以建置時改兩處：
+//   1. 設定視窗每一列在線型選單前面加一個粗細選單（存在 frvp.vahWidth 等欄位，跟著畫線一起存檔、同步）
+//   2. 畫線時用各自的粗細；沒設過的維持原本的寬度
+// 升級 Vela 後對不上會直接建置失敗，到時要重新確認。
+const FRVP_WIDTH_PATCHES = [
+  ['hLine = (show, color, style, y) => {', 'hLine = (show, color, style, y, lw = w) => {'],
+  ['this.stroke(ctx, { lineColor: color, lineWidth: w, lineStyle: style }, () => {', 'this.stroke(ctx, { lineColor: color, lineWidth: lw, lineStyle: style }, () => {'],
+  ['hLine(s.showVah, s.vahColor, s.vahStyle, L.vahY);', 'hLine(s.showVah, s.vahColor, s.vahStyle, L.vahY, s.vahWidth ?? w);'],
+  ['hLine(s.showVal, s.valColor, s.valStyle, L.valY);', 'hLine(s.showVal, s.valColor, s.valStyle, L.valY, s.valWidth ?? w);'],
+  ['s.pocStyle, L.pocY);', 's.pocStyle, L.pocY, s.pocWidth ?? w);'],
+  ['lineWidth: devW,\n        lineStyle: s.developingPocStyle', 'lineWidth: s.developingPocWidth ?? devW,\n        lineStyle: s.developingPocStyle'],
+  ['{ lineColor: s.developingVaColor, lineWidth: devW,', '{ lineColor: s.developingVaColor, lineWidth: s.developingVaWidth ?? devW,'],
+  ['const levelRow = (label, showPath, colorPath, stylePath) => {', 'const levelRow = (label, showPath, colorPath, stylePath, widthPath) => {'],
+  [
+    'row2.append(sw.el, lbl, col.el, style.el);',
+    'const lw = buildFieldControl({ kind: "width", theme, get: () => s[widthPath] ?? 1,' +
+      ' onChange: (v) => actions.patch({ [`frvp.${widthPath}`]: v }) });' +
+      ' row2.append(sw.el, lbl, col.el, lw.el, style.el);',
+  ],
+  ['"vahColor", "vahStyle");', '"vahColor", "vahStyle", "vahWidth");'],
+  ['"valColor", "valStyle");', '"valColor", "valStyle", "valWidth");'],
+  ['"pocColor", "pocStyle");', '"pocColor", "pocStyle", "pocWidth");'],
+  ['"developingPocColor", "developingPocStyle");', '"developingPocColor", "developingPocStyle", "developingPocWidth");'],
+  ['"developingVaColor", "developingVaStyle");', '"developingVaColor", "developingVaStyle", "developingVaWidth");'],
+];
+const frvpWidths = () => ({
+  name: 'vela-frvp-widths',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@luxalgo[\\/]vela[\\/]dist[\\/]chunk-[^\\/]+\.js(\?|$)/.test(id) || !code.includes('const levelRow = (label, showPath')) return null;
+    for (const [from, to] of FRVP_WIDTH_PATCHES) {
+      if (code.split(from).length !== 2) throw new Error(`vela-frvp-widths：Vela 的 FRVP 程式改了，請更新 vite.config.js（${from}）`);
+      code = code.replace(from, to);
+    }
+    return { code, map: null };
+  },
+});
+
 export default defineConfig({
   base: './', // GitHub Pages 的網址是 /my-chart/，用相對路徑就不用寫死 repo 名稱
-  plugins: [monthTicks(), copyData()],
+  plugins: [monthTicks(), frvpWidths(), copyData()],
   optimizeDeps: { exclude: ['@luxalgo/vela'] }, // 開發模式也要經過 monthTicks（預先打包的套件不會走 transform）
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
