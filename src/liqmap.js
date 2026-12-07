@@ -15,6 +15,7 @@
 // 結構：native indicator（my.liqmap）抓資料、計算，用 pushData 交給同名的 renderer layer 畫；
 // 圖上方另外有一條小控制列（時間窗、範圍、摘要），見 setupLiqmapBar。
 
+import * as prefs from './prefs.js';
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 import { registerOverlayHit, showMenu } from './interact.js';
 import { SELECT_COLOR } from './selection.js';
@@ -551,7 +552,6 @@ const CSS = `
 .mc-liqbar-ratio { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a2e39; }
 .mc-liqbar-ratio i { display: block; height: 100%; }
 `;
-const POS_KEY = 'my-chart:liqbar';
 
 /** chart：() => 目前的 chart。指標在圖上時才顯示。 */
 export function setupLiqmapBar({ chart, anchor }) {
@@ -613,9 +613,9 @@ export function setupLiqmapBar({ chart, anchor }) {
     showMenu(e.clientX, e.clientY, { kind: 'indicator', id: h.id, paneId: 'price' });
   });
 
-  // 位置：預設在圖的右上角（避開價格軸）；抓標題可以拖，位置記在這台瀏覽器
+  // 位置：預設在圖的右上角（避開價格軸）；抓標題可以拖，位置同步到雲端（prefs.js）
   let pos = null;
-  try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch {}
+  pos = prefs.get('liqbar', null);
   const place = () => {
     if (bar.style.display === 'none') return;
     const r = anchor().getBoundingClientRect();
@@ -632,6 +632,7 @@ export function setupLiqmapBar({ chart, anchor }) {
     bar.style.top = `${Math.round(topPx)}px`;
   };
   window.addEventListener('resize', place);
+  prefs.onChange('liqbar', (v) => { pos = v ?? null; place(); }); // 別的裝置移動過
   // 開設定視窗（或任何 Vela 對話框）時先藏起來，免得蓋住視窗標題
   setInterval(() => { const d = [...document.querySelectorAll('.vela-dialog')].some((e) => e.getClientRects().length); bar.style.visibility = d ? 'hidden' : ''; }, 300);
   let drag = null;
@@ -648,7 +649,7 @@ export function setupLiqmapBar({ chart, anchor }) {
   title.addEventListener('pointerup', () => {
     if (!drag) return;
     drag = null;
-    try { localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch {}
+    prefs.set('liqbar', pos);
   });
 
   const render = (v) => {

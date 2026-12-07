@@ -1,14 +1,14 @@
 // 常用工具列：在左側畫線工具選單裡按 ☆ 的工具，會出現在這條浮動工具列上（跟 TradingView 的「我的最愛工具列」一樣）。
 //
-// - 抓左邊的 ⋮⋮ 可以拖到畫面任何地方，位置記在這台瀏覽器。
+// - 抓左邊的 ⋮⋮ 可以拖到畫面任何地方，位置同步到雲端（prefs.js）。
 // - 點一下圖示選用那個工具，再點一下取消；按住左右拖曳改順序；右鍵從常用工具移除。
 // - 常用工具的清單存在使用者設定裡（會同步到雲端），見 main.js。
 //
 // Vela 只有記住「哪些工具加了星號」，畫面上沒有任何地方顯示，所以這條工具列是自己做的。
 
+import * as prefs from './prefs.js';
 import { drawingTypes } from '@luxalgo/vela/plugin';
 
-const POS_KEY = 'my-chart:favbar';
 
 const CSS = `
 .mc-favbar { position: fixed; z-index: 40; display: flex; align-items: center; gap: 2px; padding: 3px;
@@ -52,7 +52,7 @@ export function setupFavbar({ chart, onChange }) {
 
   // ---- 位置：存的是左上角佔視窗寬高的比例，視窗大小改變時跟著縮放
   let pos = null;
-  try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch {}
+  pos = prefs.get('favbar', null);
   const place = () => {
     const w = bar.offsetWidth;
     const h = bar.offsetHeight;
@@ -67,6 +67,7 @@ export function setupFavbar({ chart, onChange }) {
     bar.style.top = `${Math.round(y)}px`;
   };
   window.addEventListener('resize', place);
+  prefs.onChange('favbar', (v) => { pos = v ?? null; place(); }); // 別的裝置移動過
 
   let drag = null;
   grip.addEventListener('pointerdown', (e) => {
@@ -84,7 +85,7 @@ export function setupFavbar({ chart, onChange }) {
   const endDrag = () => {
     if (!drag) return;
     drag = null;
-    try { localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch {}
+    prefs.set('favbar', pos);
   };
   grip.addEventListener('pointerup', endDrag);
   grip.addEventListener('pointercancel', endDrag);
