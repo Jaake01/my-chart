@@ -2,6 +2,8 @@
 //
 // - my.ma：主圖均線，四條（預設 20 / 60 / 120 / 240），每條可個別開關、改週期與顏色
 // - my.volume：獨立副圖的成交量柱＋成交量均線（預設 20）
+// - my.costbasis：BTC 持有者成本（鏈上資料）
+// - my.vwapcost：成交量加權成本（短／中／長期），所有代號都能用
 //
 // Vela 內建的成交量是疊在主圖底部、沒有均量線，所以自己做一個放在副圖。
 // RSI、MACD 直接用 Vela 內建的 'rsi'、'macd'。
@@ -275,9 +277,10 @@ registerNativeIndicator({
   },
 });
 
-// 線尾的名稱標籤：「整體成本 51,892」，顏色跟線一樣；三個標籤太近時上下錯開
-registerRendererLayer({
-  id: COST_TYPE,
+// 線尾的名稱標籤：「整體成本 51,892」，顏色跟線一樣；三個標籤太近時上下錯開。
+// 持有者成本、成交量加權成本共用（layer id 要跟指標 type 一樣，pushData 才送得到）
+const registerTagLayer = (id) => registerRendererLayer({
+  id,
   placement: 'top',
   create: () => {
     let canvas = null;
@@ -297,7 +300,8 @@ registerRendererLayer({
         const H = size + 5;
         const items = data.tags
           .map((t) => {
-            const text = `${t.text} ${Math.round(t.v).toLocaleString('en-US')}`;
+            // 低價（0050 約 90）要留小數，高價（BTC、指數）取整數
+            const text = `${t.text} ${t.v.toLocaleString('en-US', { maximumFractionDigits: t.v >= 1000 ? 0 : t.v >= 10 ? 2 : 4 })}`;
             const w = g.measureText(text).width + 10;
             const x = Math.min(W - w - 4, coords.logicalToX(t.i) + 8);
             return { ...t, text, w, x, y: coords.priceToY(t.v, scale, bounds) - H / 2 };
@@ -319,3 +323,92 @@ registerRendererLayer({
     };
   },
 });
+registerTagLayer(COST_TYPE);
+
+// ---------------------------------------------------------------- 成交量加權成本（短／中／長期）
+// 股票、指數沒有鏈上資料，算不出真正的持有者成本；這裡用「過去 N 根 K 棒的成交量加權平均價」估算
+// 這段期間買進的人平均成本（典型價 (高+低+收)/3 × 成交量）。預設短期 20、中期 60、長期 240 根。
+// 沒有成交量的商品（部分指數、匯率）改用典型價的簡單平均。所有代號都能用。
+export const VWAP_COST_TYPE = 'my.vwapcost';
+const VWAP_LINES = [
+  { key: 'short', name: '短期成本', len: 20, color: '#ef5350' },
+  { key: 'mid', name: '中期成本', len: 60, color: '#ffb300' },
+  { key: 'long', name: '長期成本', len: 240, color: '#42a5f5' },
+];
+const vwapSchema = [
+  ...VWAP_LINES.flatMap((d) => [
+    bool(`show_${d.key}`, `顯示${d.name}`, true),
+    int(`len_${d.key}`, `${d.name}週期（K 棒數）`, d.len),
+    ...lineInputs(`line_${d.key}`, d.name, { color: d.color, width: 2 }),
+  ]),
+  { ...bool('tags', '線尾標示名稱', true, '文字'), tab: '樣式' },
+  ...textInputs('tagText', '線尾標籤文字', { color: '#131722', size: 11 }),
+];
+
+/** 滾動 N 根的成交量加權平均價；這段期間成交量全是 0 就用典型價的平均 */
+function rollingVwap(bars, len) {
+  const out = new Array(bars.length).fill(null);
+  let pv = 0;
+  let v = 0;
+  let p = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const tp = (b.high + b.low + b.close) / 3;
+    const vol = Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0;
+    pv += tp * vol; v += vol; p += tp;
+    if (i >= len) {
+      const o = bars[i - len];
+      const otp = (o.high + o.low + o.close) / 3;
+      const ovol = Number.isFinite(o.volume) && o.volume > 0 ? o.volume : 0;
+      pv -= otp * ovol; v -= ovol; p -= otp;
+    }
+    if (i >= len - 1) out[i] = v > 0 ? pv / v : p / len;
+  }
+  return out;
+}
+
+registerNativeIndicator({
+  type: VWAP_COST_TYPE,
+  title: '成交量加權成本（短期／中期／長期）',
+  shortTitle: '加權成本（短／中／長）',
+  paneHint: 'price',
+  overlay: true,
+  waitsForHistory: true,
+  inputsSchema: () => vwapSchema,
+  defaultInputs: () => Object.fromEntries(vwapSchema.map((x) => [x.key, x.defval])),
+  create: () => {
+    let ctx = null;
+    let inputs = {};
+    let paused = false;
+    const run = () => {
+      if (!ctx || paused) return;
+      const bars = ctx.bars();
+      const series = [];
+      const tags = [];
+      const lines = [];
+      for (const d of VWAP_LINES) {
+        if (inputs[`show_${d.key}`] === false) continue;
+        const len = Math.max(1, Number(inputs[`len_${d.key}`]) || d.len);
+        const vals = rollingVwap(bars, len);
+        lines.push({ values: vals, kind: 'line' });
+        const st = lineOf(inputs, `line_${d.key}`, { color: d.color, width: 2 });
+        const last = vals.length - 1;
+        if (last >= 0 && vals[last] != null) tags.push({ text: d.name, color: st.color, i: last, v: vals[last] });
+        series.push({ id: `${ctx.id}-${d.key}`, title: `${d.name} ${len}`, paneId: '', kind: 'line', points: points(bars, vals), style: st });
+      }
+      remember(ctx.id, bars, lines);
+      ctx.emit({ series });
+      ctx.pushData?.(inputs.tags === false ? null : { tags, textColor: inputs.tagTextColor || '#131722', textSize: Number(inputs.tagTextSize) || 11 });
+    };
+    return {
+      start(c, i) { ctx = c; inputs = i; paused = false; run(); },
+      onBars: run,
+      onViewport() {},
+      setInputs(i) { inputs = i; run(); },
+      suspend() { paused = true; },
+      resume() { paused = false; run(); },
+      stop() { if (ctx) { lastValues.delete(ctx.id); ctx.pushData?.(null); } ctx = null; },
+    };
+  },
+});
+registerTagLayer(VWAP_COST_TYPE);
