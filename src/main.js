@@ -778,6 +778,33 @@ ws.chart.ready().then(async () => {
   });
   // K 線、指標：滑鼠移上去變手指、點一下選取、點兩下開設定、右鍵選單（見 interact.js）
   setupInteraction({ chart, paneGeom, root: document.querySelector('#chart') });
+  // 只有 BTC 有資料的指標（清算地圖、持有者成本）：切到其他代號時，左上角圖例那一列也藏起來，切回 BTC 再出現。
+  // 指標本身不移除、不改隱藏狀態，所以不會影響存檔。
+  {
+    const BTC_ONLY = new Set([LIQMAP_TYPE, COST_TYPE]);
+    const root = document.querySelector('#chart');
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      try {
+        const isBtc = /BTC/i.test(chart().market?.symbol ?? '');
+        const types = new Map(chart().indicators().map((h) => [h.id, h.nativeType]));
+        for (const pane of chart().panes.list()) {
+          const box = root.querySelector(`[data-vela-pane="${CSS.escape(pane.id)}"]`);
+          if (!box) continue;
+          const rows = [...box.children].filter((c) => c.tagName === 'DIV');
+          pane.indicators.forEach((info, i) => {
+            const hide = !isBtc && BTC_ONLY.has(types.get(info.id));
+            if (rows[i] && (rows[i].style.display === 'none') !== hide) rows[i].style.display = hide ? 'none' : '';
+          });
+        }
+      } catch {}
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    new MutationObserver(later).observe(root, { childList: true, subtree: true });
+    chart().on('market:changed', later);
+    later();
+  }
   const saveWorkspace = () => {
     if (applying) return;
     settings.workspace = stripState(ws.getState());
