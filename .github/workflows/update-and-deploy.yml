@@ -26,6 +26,7 @@ jobs:
     outputs:
       data_ok: ${{ steps.fetch.outcome == 'success' }}
       onchain_ok: ${{ steps.onchain.outcome == 'success' && steps.oi.outcome == 'success' }}
+      margin_ok: ${{ steps.margin.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -53,6 +54,12 @@ jobs:
         id: oi
         continue-on-error: true
         run: python scripts/update_futures.py oi ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
+      # 台股融資餘額（證交所）→ data/margin/，失敗不影響 K 線部署
+      - name: 抓融資餘額
+        id: margin
+        continue-on-error: true
+        run: python scripts/update_margin.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
 
       # symbols.json 新增代號時補抓圖示（抓不到也不算失敗，網頁會用文字徽章）
       - name: 抓商品圖示
@@ -115,5 +122,10 @@ jobs:
         if: always() && needs.update.outputs.onchain_ok != 'true'
         run: |
           echo "::error::鏈上／合約資料抓取失敗，請看 update job 的「抓鏈上資料」「抓未平倉量」步驟（已保留舊資料）"
+          exit 1
+      - name: 融資餘額抓取失敗也讓 run 變紅
+        if: always() && needs.update.outputs.margin_ok != 'true'
+        run: |
+          echo "::error::融資餘額抓取失敗，請看 update job 的「抓融資餘額」步驟（已保留舊資料）"
           exit 1
       - run: echo "全部完成"
