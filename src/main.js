@@ -1,7 +1,7 @@
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
-import { lastValues, COST_TYPE } from './indicators.js';
+import { lastValues, COST_TYPE, VWAP_COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
 import { MARGIN_TYPE, marginApplies } from './margin.js';
 import { viewport as vp } from './candles.js';
@@ -129,6 +129,7 @@ const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 registerIcon('mc-log', svg('<path d="M4 20V4M4 20h16"/><path d="M6 17c4-1 6-4 8-9 1-2 2-3 5-4"/>'));
 registerIcon('mc-magnet', svg('<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4"/><path d="M10 4v8a2 2 0 0 0 4 0V4"/>'));
 registerIcon('mc-cost', svg('<path d="M3 20h18"/><path d="M4 16c3-1 5-6 8-6s5 3 8 2"/><path d="M4 12c3-2 5-7 8-7s5 4 8 3" stroke-dasharray="2 2"/>'));
+registerIcon('mc-vwapcost', svg('<path d="M3 20h18"/><path d="M4 7c4 0 6 3 9 3s5-2 7-2"/><path d="M4 12c4 0 6 2 9 2s5-1 7-1"/><path d="M4 17c4 0 6-1 9-1s5 0 7 0"/>'));
 registerIcon('mc-liqmap', svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h6v3H3zM9 13h7v3H9zM14 6h7v3h-7z" fill="currentColor" stroke="none" opacity=".7"/>'));
 registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
 registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
@@ -173,17 +174,35 @@ registerWidgetAction({
 });
 // 疊在主圖、只有 BTC 有資料的指標：按一下加上，再按一下拿掉。細項在指標設定裡改。
 const findInd = (c, type) => c.indicators().find((h) => h.nativeType === type);
+const isBtcChart = (c = chart()) => /BTC/i.test(c?.market?.symbol ?? '');
+// 工具列建立時工作區還沒有圖表（ctx.chart 會丟錯），這時先當成不是 BTC
+const onBtc = (ctx) => { try { return isBtcChart(ctx.chart); } catch { return false; } };
 function toggleInd(type, name, c = chart()) {
   const h = findInd(c, type);
   if (h) h.remove();
-  else {
-    c.addNativeIndicator(type);
-    if (drawingsSymbol && !/BTC/i.test(drawingsSymbol)) toast(`${name}只有 BTC 的資料，切到 BTC 就會顯示`);
-  }
+  else c.addNativeIndicator(type);
 }
-const toggleCost = (c) => toggleInd(COST_TYPE, '持有者成本', c);
+// 只有 BTC 有資料：其他代號按快捷鍵只跳提示（工具列按鈕在其他代號本來就不顯示）
+function toggleBtcInd(type, name, c = chart()) {
+  if (!isBtcChart(c) && !findInd(c, type)) { toast(`${name}只有 BTC 的資料，切到 BTC 再開`); return; }
+  toggleInd(type, name, c);
+}
+const toggleCost = (c) => toggleBtcInd(COST_TYPE, '持有者成本', c);
+// 成交量加權成本（短／中／長期）：所有代號都能用
+const toggleVwapCost = (c) => toggleInd(VWAP_COST_TYPE, '成本線', c);
+registerWidgetAction({
+  id: 'mc.vwapcost',
+  target: 'topbar',
+  label: '成本線：短期／中期／長期（成交量加權，Alt+K）',
+  icon: 'mc-vwapcost',
+  iconOnly: true,
+  align: 'left',
+  mobile: 'menu',
+  active: (ctx) => !!findInd(ctx.chart, VWAP_COST_TYPE),
+  run: (ctx) => toggleVwapCost(ctx.chart),
+});
 // 清算地圖：疊在 K 線圖右側、跟價格軸對齊（見 liqmap.js）
-const toggleLiqmap = (c) => toggleInd(LIQMAP_TYPE, '清算地圖', c);
+const toggleLiqmap = (c) => toggleBtcInd(LIQMAP_TYPE, '清算地圖', c);
 registerWidgetAction({
   id: 'mc.cost',
   target: 'topbar',
@@ -192,6 +211,7 @@ registerWidgetAction({
   iconOnly: true,
   align: 'left',
   mobile: 'menu',
+  when: onBtc,
   active: (ctx) => !!findInd(ctx.chart, COST_TYPE),
   run: (ctx) => toggleCost(ctx.chart),
 });
@@ -203,6 +223,7 @@ registerWidgetAction({
   iconOnly: true,
   align: 'left',
   mobile: 'menu',
+  when: onBtc,
   active: (ctx) => !!findInd(ctx.chart, LIQMAP_TYPE),
   run: (ctx) => toggleLiqmap(ctx.chart),
 });
@@ -286,7 +307,7 @@ const ws = new VelaWorkspace('#chart', {
   upColor: '#089981', // 綠漲
   downColor: '#f23645', // 紅跌
   topbar: {
-    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.cost', 'mc.liqmap', 'undo-redo'],
+    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'undo-redo'],
     right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.account'],
   },
 });
@@ -480,6 +501,7 @@ const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); 
 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
 ws.keymap.register({ id: 'mc.cost', keys: 'alt+c', label: 'BTC 持有者成本線', category: '指標', run: () => toggleCost() });
+ws.keymap.register({ id: 'mc.vwapcost', keys: 'alt+k', label: '成本線（短／中／長期）', category: '指標', run: () => toggleVwapCost() });
 ws.keymap.register({ id: 'mc.liqmap', keys: 'alt+m', label: 'BTC 清算地圖', category: '指標', run: () => toggleLiqmap() });
 ws.keymap.register({
   id: 'drawings.fib',
@@ -800,6 +822,7 @@ ws.chart.ready().then(async () => {
   chart().on('market:changed', ({ symbol }) => {
     framedKey = null;
     setTimeout(frameView, 0);
+    ws.refreshActions?.(); // BTC 專用按鈕（持有者成本、清算地圖）只在 BTC 顯示
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
   });
