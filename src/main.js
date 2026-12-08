@@ -15,6 +15,7 @@ import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists
 import * as store from './store.js';
 import * as prefs from './prefs.js';
 import { registerFrvpBox } from './frvpBox.js';
+import { registerExtCandle, setExtQuote } from './extCandle.js';
 import { setupFavbar } from './favbar.js';
 
 registerLocale(zhHant);
@@ -105,9 +106,12 @@ const publishLive = (sym, v) => {
 };
 startLiveSummary(SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symbol), publishLive);
 for (const s of SYMBOLS.filter((x) => x.source === 'yahoo')) {
-  watchStock(s.symbol, ({ bars }) => {
+  watchStock(s.symbol, ({ bars, ext }) => {
     const cur = bars.at(-1);
-    publishLive(s.symbol, { t: cur.t, c: cur.c, prev: bars.length > 1 ? bars.at(-2).c : null });
+    // 美股盤前／盤後／夜盤：清單顯示那個時段的最新價，漲跌％對最近一次正規收盤；圖上另外畫暫時 K 棒（extCandle.js）
+    setExtQuote(s.symbol, ext, cur);
+    if (ext && Number.isFinite(ext.price)) publishLive(s.symbol, { t: cur.t, c: ext.price, prev: cur.c, ses: ext.session });
+    else publishLive(s.symbol, { t: cur.t, c: cur.c, prev: bars.length > 1 ? bars.at(-2).c : null });
   });
 }
 
@@ -252,6 +256,7 @@ const startTicker = canonTicker(settings.workspace?.charts?.[0]?.symbol) || cano
 const provider = new LocalJsonProvider(SYMBOLS);
 
 registerFrvpBox(() => ws.chart); // 固定範圍成交量分布的淺色底框（要在建立圖表前註冊）
+registerExtCandle(() => ws.chart, symbolOf); // 美股延長時段的暫時 K 棒（同上，要在建立圖表前註冊）
 
 const ws = new VelaWorkspace('#chart', {
   layout: false,

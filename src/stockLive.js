@@ -9,7 +9,7 @@ export const stockLiveEnabled = () => Boolean(STOCK_LIVE_URL);
 // 一次最多問幾檔。Cloudflare 免費方案每次 Worker 呼叫最多 50 個子請求，
 // 每檔要「查快取＋抓 Yahoo（失敗再換一台）＋寫快取」最多 4 個，所以一批 10 檔。
 // 以前設 30，超過的代號會拿到 Too many subrequests 錯誤，價格停在靜態資料。
-const BATCH = 10; // 不能超過 worker/stock-live.js 的 MAX_SYMBOLS
+const BATCH = 8; // 不能超過 worker/stock-live.js 的 MAX_SYMBOLS（Worker 多抓美股夜盤報價，一檔多用 2 個子請求）
 
 /** 一次抓多檔。回傳 { [symbol]: { bars:[{t,o,h,l,c,v}], time } }，失敗的代號不會出現 */
 export async function fetchStockBars(symbols) {

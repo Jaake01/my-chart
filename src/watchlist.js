@@ -20,6 +20,7 @@ registerIcon(
 
 export const WATCHLIST_PANEL = 'mc.watchlist';
 
+const SES_TAG = { pre: '盤前', post: '盤後', overnight: '夜' };
 const refreshers = new Set();
 /** 清單從外部（例如雲端同步）改變時呼叫，重畫面板 */
 export function refreshWatchlist() { for (const f of refreshers) f(); }
@@ -64,6 +65,7 @@ const CSS = `
 .mc-wl-sym b{font-weight:600}
 .mc-wl-sym small{color:#787b86;font-size:11px;overflow:hidden;text-overflow:ellipsis}
 .mc-wl-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-wl-ses{font-size:10px;opacity:.7;margin-right:3px;font-weight:400}
 .mc-wl-del{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;display:none;place-items:center;border:0;border-radius:4px;background:#2a2e39;cursor:pointer;font-size:12px;color:#b2b5be}
 .mc-wl-row:hover .mc-wl-del{display:grid}
 .mc-wl-del:hover{background:#434651;color:#fff}
@@ -221,6 +223,13 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
         const sm = summary[sym];
         const chg = sm?.prev ? (sm.c / sm.prev - 1) * 100 : null;
         el.price.textContent = fmtPrice(sm?.c);
+        // 美股盤前／盤後／夜盤的價格：後面加小字標出時段
+        if (sm?.ses) {
+          const tag = document.createElement('span');
+          tag.className = 'mc-wl-ses';
+          tag.textContent = SES_TAG[sm.ses] ?? '';
+          el.price.prepend(tag);
+        }
         el.pct.textContent = chg == null ? '—' : `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
         el.pct.style.color = chg == null ? '' : chg >= 0 ? UP : DOWN;
       }

@@ -122,7 +122,7 @@ python scripts/update_data.py
 
 ## 股票即時（Cloudflare Worker）
 
-瀏覽器不能直接讀 Yahoo Finance（沒開 CORS），所以要一個小小的雲端程式代抓。Cloudflare Worker 免費方案每天 10 萬次請求，一個人用綽綽有餘（網頁每 15 秒問一次，每次按 10 檔一批分開送；30 多檔、整天開著約 2 萬多次）。
+瀏覽器不能直接讀 Yahoo Finance（沒開 CORS），所以要一個小小的雲端程式代抓。Cloudflare Worker 免費方案每天 10 萬次請求，一個人用綽綽有餘（網頁每 15 秒問一次，每次按 8 檔一批分開送；30 多檔、整天開著約 3 萬次）。
 
 1. 到 https://dash.cloudflare.com/sign-up 註冊（免費，不用信用卡）。
 2. 左側 **Compute (Workers)** → **Workers & Pages** → **Create** → **Start with Hello World!** → 名稱填 `my-chart-live` → **Deploy**。
@@ -134,6 +134,7 @@ python scripts/update_data.py
 - 只允許 `https://jaake01.github.io` 和本機開發（localhost、區網 IP）的網頁呼叫，要改就改 `worker/stock-live.js` 最上面的 `ALLOWED_ORIGINS`。
 - 改了 `worker/stock-live.js` 要再貼一次（或再 `wrangler deploy` 一次），push 到 GitHub 不會自動更新 Worker。
 - 分頁切到背景時會暫停輪詢，切回來馬上更新。
+- 美股盤前／盤後／夜盤（2026/12/6 起 23 小時交易）：Worker 另外向 Nasdaq 網站的報價 API 拿延長時段的最新成交（抓不到改用 Yahoo 的 fulldayPrice），回傳在 `ext`。網頁上自選清單的價格會換成那個時段的價格（前面小字「盤前／盤後／夜」），日 K 圖最後一根後面多一根半透明虛框的「暫時 K 棒」並標出報價時間；這根只是顯示，不存檔，正規時段開盤就換成正式 K 棒（`src/extCandle.js`）。
 
 ## 授權
 
