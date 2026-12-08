@@ -157,9 +157,9 @@ def update_one(item: dict, full: bool, dry_run: bool) -> str:
     if not new:
         raise RuntimeError("抓回 0 根（可能被限流或代號錯誤）")
 
-    # 去重、排序；保留舊資料中比這次抓取起點更早的部分，其餘以新資料為準
-    first_new = min(b["t"] for b in new)
-    merged = {b["t"]: b for b in old if b["t"] < min(start_ms, first_new)}
+    # 去重、排序：同一天以新資料為準；這次沒抓到的日子保留舊的。
+    # （Yahoo 偶爾會把已經收盤的那天回傳成空的收盤價，被跳過的話不能把原本存好的那根刪掉）
+    merged = {b["t"]: b for b in old}
     for b in new:
         merged[b["t"]] = b
     bars = [merged[k] for k in sorted(merged)]
