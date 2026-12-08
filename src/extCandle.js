@@ -44,6 +44,19 @@ const fmtTime = (ms) => {
 /** getChart：main.js 的 chart()；symbolOf：Vela 代號 → 資料代號 */
 export function registerExtCandle(getChart, symbolOf) {
   repaint = () => { try { getChart()?.renderer?.setNativeData?.(LAYER, { at: Date.now() }); } catch {} };
+  // 價格軸的最新價標籤＋虛線改用延長時段價（Vela 在建置時被改成會先問這個函式，見 vite.config.js extLastPrice）。
+  // 回傳一根只給標籤用的「最後一根」：開＝正規收盤、收＝延長時段價（顏色依漲跌）；不符合條件回傳 undefined，照原本畫。
+  globalThis.__mcLastPrice = (scene) => {
+    try {
+      const last = scene?.bars?.at(-1);
+      const c = getChart();
+      const q = quotes.get(symbolOf(c?.market?.symbol));
+      if (!last || !q || last.time !== q.baseT || !/^1?D$/.test(String(c?.market?.timeframe ?? '1D'))) return undefined;
+      return { ...last, open: q.o, close: q.c };
+    } catch {
+      return undefined;
+    }
+  };
   registerRendererLayer({
     id: LAYER,
     placement: 'above-data',

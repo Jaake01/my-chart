@@ -74,9 +74,36 @@ const frvpWidths = () => ({
   },
 });
 
+// 美股盤前／盤後／夜盤時，價格軸上的「最新價」標籤和虛線改用那個時段的最新價（src/extCandle.js 提供）。
+// Vela 這兩處（標籤佔的位置、畫標籤與虛線）都直接用最後一根 K 棒的收盤價，沒有設定可以換，所以建置時改：
+// globalThis.__mcLastPrice(scene) 回傳一根「假的最後一根」（只換開盤＝正規收盤、收盤＝延長時段價）就用它，沒有就照原本。
+// 正式 K 棒資料完全不動。升級 Vela 後對不上會直接建置失敗。
+const LAST_PRICE_PATCHES = [
+  [
+    'const last = scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return null;',
+    'const last = globalThis.__mcLastPrice?.(scene) ?? scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return null;',
+  ],
+  [
+    'const last = scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return;',
+    'const last = globalThis.__mcLastPrice?.(scene) ?? scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return;',
+  ],
+];
+const extLastPrice = () => ({
+  name: 'vela-ext-last-price',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@luxalgo[\\/]vela[\\/]dist[\\/]chunk-[^\\/]+\.js(\?|$)/.test(id) || !code.includes('drawPriceLineAndCountdown(')) return null;
+    for (const [from, to] of LAST_PRICE_PATCHES) {
+      if (code.split(from).length !== 2) throw new Error('vela-ext-last-price：Vela 的最新價標籤程式改了，請更新 vite.config.js');
+      code = code.replace(from, to);
+    }
+    return { code, map: null };
+  },
+});
+
 export default defineConfig({
   base: './', // GitHub Pages 的網址是 /my-chart/，用相對路徑就不用寫死 repo 名稱
-  plugins: [monthTicks(), frvpWidths(), copyData()],
+  plugins: [monthTicks(), frvpWidths(), extLastPrice(), copyData()],
   optimizeDeps: { exclude: ['@luxalgo/vela'] }, // 開發模式也要經過 monthTicks（預先打包的套件不會走 transform）
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
