@@ -110,9 +110,12 @@ def fetch_yahoo(symbol: str, start: date) -> list[dict]:
         actions=False,
     )
     out: list[dict] = []
+    gaps: dict[date, float] = {}  # 日 K 收盤價是空的日子 → 那天的成交量（有的話）
     for idx, row in df.iterrows():
         o, h, l, c = row["Open"], row["High"], row["Low"], row["Close"]
         if any(v is None or math.isnan(v) for v in (o, h, l, c)):
+            vol = row.get("Volume", 0)
+            gaps[idx.date()] = 0 if vol is None or math.isnan(vol) else float(vol)
             continue
         v = row.get("Volume", 0)
         v = 0 if v is None or math.isnan(v) else v
@@ -120,6 +123,46 @@ def fetch_yahoo(symbol: str, start: date) -> list[dict]:
         d = idx.date()
         out.append({"t": utc_midnight_ms(d), "o": clean(o), "h": clean(h), "l": clean(l),
                     "c": clean(c), "v": float(v)})
+    # 最近 10 天內缺的平日也試著用小時 K 補（Yahoo 有時整天的日 K 都不見；真的休市的話小時 K 也是空的，不會多出 K 棒）
+    have = {b["t"] for b in out}
+    for i in range(10):
+        d = date.today() - timedelta(days=i)
+        if d >= start and d.weekday() < 5 and utc_midnight_ms(d) not in have:
+            gaps.setdefault(d, 0)
+    if gaps:
+        out = fill_from_hourly(yf, symbol, gaps, out)
+    return out
+
+
+def fill_from_hourly(yf, symbol: str, gaps: dict, out: list[dict]) -> list[dict]:
+    """Yahoo 偶爾會把已經收盤的那天日 K 收盤價給空的（例如 TSLA、加權指數某天），但小時 K 是完整的：
+    用那天的小時 K 組回日 K（開＝第一根開、高低＝最高最低、收＝最後一根收）。小時 K 只抓得到最近一段，更早的就算了。"""
+    have = {b["t"] for b in out}
+    want = [d for d in gaps if utc_midnight_ms(d) not in have and d >= date.today() - timedelta(days=50)]
+    if not want:
+        return out
+    try:
+        hdf = yf.Ticker(symbol).history(start=min(want).isoformat(), end=(max(want) + timedelta(days=1)).isoformat(),
+                                        interval="60m", auto_adjust=False, actions=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"       {symbol}：小時 K 補日 K 失敗：{e}")
+        return out
+    days: dict[date, list] = {}
+    for idx, row in hdf.iterrows():
+        vals = [row["Open"], row["High"], row["Low"], row["Close"]]
+        if any(v is None or math.isnan(v) for v in vals):
+            continue
+        vol = row.get("Volume", 0)
+        days.setdefault(idx.date(), []).append((*vals, 0 if vol is None or math.isnan(vol) else float(vol)))
+    for d in want:
+        rows = days.get(d)
+        if not rows:
+            continue
+        v = gaps[d] or sum(r[4] for r in rows)
+        out.append({"t": utc_midnight_ms(d), "o": clean(rows[0][0]), "h": clean(max(r[1] for r in rows)),
+                    "l": clean(min(r[2] for r in rows)), "c": clean(rows[-1][3]), "v": float(v)})
+        print(f"       {symbol} {d}：日 K 缺或收盤價空白，用小時 K 補")
+    out.sort(key=lambda b: b["t"])
     return out
 
 
