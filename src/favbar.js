@@ -16,7 +16,7 @@ const CSS = `
   color: #d1d4dc; font: 12px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   user-select: none; -webkit-user-select: none; }
 .mc-favbar-grip { width: 14px; height: 30px; cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center;
-  color: #6a6d78; letter-spacing: -2px; font-size: 13px; }
+  color: #d1d4dc; letter-spacing: -2px; font-size: 13px; }
 .mc-favbar-grip:active { cursor: grabbing; }
 .mc-favbar button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit;
   display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -25,7 +25,7 @@ const CSS = `
 .mc-favbar button svg { width: 22px; height: 22px; pointer-events: none; }
 .mc-favbar button { touch-action: none; }
 .mc-favbar button.mc-favbar-dragging { background: #2a2e39; outline: 1px dashed #5d606b; cursor: grabbing; }
-.mc-favbar-empty { padding: 0 8px 0 2px; color: #9598a1; white-space: nowrap; }
+.mc-favbar-empty { padding: 0 8px 0 2px; color: #d1d4dc; white-space: nowrap; }
 `;
 
 /**
