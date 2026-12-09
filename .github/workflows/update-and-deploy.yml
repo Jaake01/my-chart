@@ -34,6 +34,7 @@ jobs:
       data_ok: ${{ steps.fetch.outcome == 'success' }}
       onchain_ok: ${{ steps.onchain.outcome == 'success' && steps.oi.outcome == 'success' }}
       margin_ok: ${{ steps.margin.outcome == 'success' }}
+      sentiment_ok: ${{ steps.sentiment.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,6 +68,13 @@ jobs:
         id: margin
         continue-on-error: true
         run: python scripts/update_margin.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+
+      # 恐慌貪婪指數（alternative.me、CNN，加上用剛更新的 K 線、融資自算的美股／台股版本）→ data/sentiment/
+      # 要排在抓資料、抓融資餘額後面；CNN 被擋時保留舊資料，網頁會改用自算值
+      - name: 抓恐慌貪婪指數
+        id: sentiment
+        continue-on-error: true
+        run: python scripts/update_sentiment.py ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
 
       # symbols.json 新增代號時補抓圖示（抓不到也不算失敗，網頁會用文字徽章）
       - name: 抓商品圖示
@@ -134,5 +142,10 @@ jobs:
         if: always() && needs.update.outputs.margin_ok != 'true'
         run: |
           echo "::error::融資餘額抓取失敗，請看 update job 的「抓融資餘額」步驟（已保留舊資料）"
+          exit 1
+      - name: 恐慌貪婪指數抓取失敗也讓 run 變紅
+        if: always() && needs.update.outputs.sentiment_ok != 'true'
+        run: |
+          echo "::error::恐慌貪婪指數抓取失敗（多半是 CNN 擋掉），請看 update job 的「抓恐慌貪婪指數」步驟（已保留舊資料，網頁改用自算值）"
           exit 1
       - run: echo "全部完成"

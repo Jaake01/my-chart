@@ -15,6 +15,9 @@
     .vela-dtb-btn[style*="opacity"], .vela-dtb-icon[style*="opacity"] { opacity: .9 !important; }
     /* 上方復原／重做沒東西可復原時：.35 → .6，還看得出是不能按 */
     .vela-widget-tool:disabled, .vela-ot-btn:disabled { opacity: .6 !important; }
+    /* 網站不要有灰字：Vela 的次要文字（圖例的「· LOCAL · 1D」「開 高 低 收」、選單和設定視窗的說明）改成跟主要文字一樣白。
+       「不能按」用的 --vela-fg-faint 不改，才看得出不能按。 */
+    .vela-workspace, .vela-workspace *, .vela-ui { --vela-fg-muted: #d1d4dc !important; }
     #chart { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   </style>
 </head>

@@ -222,7 +222,7 @@ function styleOf(inp) {
     box: rgba(inp.boxColor || '#131722', op('boxOpacity', 86)),
     boxBorder: lineOf(inp, 'boxBorder', { color: '#363a45' }),
     axisGrid: lineOf(inp, 'axisGrid', { color: 'rgba(120,123,134,.18)' }),
-    axisText: inp.axisTextColor || '#787b86',
+    axisText: inp.axisTextColor || '#d1d4dc',
     axisSize: Number(inp.axisTextSize) || 10,
     tipBg: inp.tipBg || 'rgba(30,34,45,.95)',
     tipText: inp.tipTextColor || '#d1d4dc',
@@ -263,7 +263,7 @@ const schema = [
   fillInput('shortTagBg', '空單累計標籤底色', '#22ab94f2'),
   fillInput('tipBg', '滑鼠提示底色', '#1e222df2'),
   ...textInputs('tagText', '累計標籤文字', { color: '#ffffff', size: 11 }),
-  ...textInputs('axisText', '刻度文字', { color: '#787b86', size: 10 }),
+  ...textInputs('axisText', '刻度文字', { color: '#d1d4dc', size: 10 }),
   ...textInputs('tipText', '滑鼠提示文字', { color: '#d1d4dc', size: 11 }),
   int('width', '寬度（佔畫面 %）', 30, 10, 80, 5, '顯示'),
   bool('showCum', '顯示累計線', true),
@@ -567,16 +567,16 @@ registerRendererLayer({
 
 const CSS = `
 .mc-liqbar { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px;
-  background: rgba(19,23,34,.88); border: 1px solid #2a2e39; border-radius: 6px; color: #b2b5be; max-width: 420px;
+  background: rgba(19,23,34,.88); border: 1px solid #2a2e39; border-radius: 6px; color: #d1d4dc; max-width: 420px;
   font: 11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
 .mc-liqbar-row { display: flex; align-items: center; gap: 6px; }
 .mc-liqbar-title { color: #d1d4dc; font-weight: 600; cursor: move; user-select: none; touch-action: none; flex: 1; white-space: nowrap; }
 .mc-liqbar-seg { display: flex; background: #1e222d; border-radius: 4px; padding: 1px; }
-.mc-liqbar-seg button { white-space: nowrap; border: 0; background: transparent; color: #9598a1; padding: 2px 7px; border-radius: 3px; cursor: pointer; font: inherit; }
+.mc-liqbar-seg button { white-space: nowrap; border: 0; background: transparent; color: #d1d4dc; padding: 2px 7px; border-radius: 3px; cursor: pointer; font: inherit; }
 .mc-liqbar-seg button[aria-pressed="true"] { background: #2962ff; color: #fff; }
-.mc-liqbar-x { border: 0; background: transparent; color: #787b86; font-size: 15px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.mc-liqbar-x { border: 0; background: transparent; color: #d1d4dc; font-size: 15px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .mc-liqbar-x:hover { color: #fff; }
-.mc-liqbar-gear { border: 0; background: transparent; color: #787b86; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.mc-liqbar-gear { border: 0; background: transparent; color: #d1d4dc; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .mc-liqbar-gear:hover { color: #fff; }
 .mc-liqbar-sum b { color: #fff; font-weight: 600; }
 .mc-liqbar-sum .up { color: var(--short, #22ab94); } .mc-liqbar-sum .dn { color: var(--long, #f23645); }
