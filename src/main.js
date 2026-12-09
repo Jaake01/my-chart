@@ -4,6 +4,7 @@ import zhHant from '@luxalgo/vela/locales/zh-Hant';
 import { lastValues, COST_TYPE, VWAP_COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
 import { MARGIN_TYPE, marginApplies } from './margin.js';
+import { FNG_TYPE, fngApplies } from './fng.js';
 import { viewport as vp } from './candles.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
@@ -858,7 +859,10 @@ ws.chart.ready().then(async () => {
   // 自己一個副圖、只有部分代號有資料的指標（融資餘額只有台股）：切到沒有資料的代號時先拿掉（連同空的副圖），
   // 設定記在 prefs 'parked'（會同步到雲端）；切回有資料的代號再自動加回來、套回原本的設定。
   {
-    const PARKABLE = [{ type: MARGIN_TYPE, applies: marginApplies, name: '融資餘額', where: '台股（上市股票、ETF、加權指數）' }];
+    const PARKABLE = [
+      { type: MARGIN_TYPE, applies: marginApplies, name: '融資餘額', where: '台股（上市股票、ETF、加權指數）', back: '切到台股' },
+      { type: FNG_TYPE, applies: fngApplies, name: '恐慌貪婪指數', where: '加密貨幣、標普500、0050／加權指數', back: '切到這些代號' },
+    ];
     let busy = false;
     const check = () => {
       if (busy || applying) return;
@@ -868,13 +872,13 @@ ws.chart.ready().then(async () => {
         const sym = c.market?.symbol;
         const parked = prefs.get('parked', {});
         let changed = false;
-        for (const { type, applies, name, where } of PARKABLE) {
+        for (const { type, applies, name, where, back } of PARKABLE) {
           const h = findInd(c, type);
           if (h && !applies(sym)) {
             parked[type] = h.inputValues();
             h.remove();
             changed = true;
-            toast(`${name}只有${where}的資料，切到台股就會再出現`);
+            toast(`${name}只有${where}的資料，${back}就會再出現`);
           } else if (!h && parked[type] && applies(sym)) {
             c.addNativeIndicator(type);
             try { findInd(c, type)?.setInputs(parked[type]); } catch {}
