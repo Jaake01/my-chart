@@ -344,6 +344,12 @@ const ws = new VelaWorkspace('#chart', {
   },
 });
 window.ws = ws; // 方便在 DevTools 除錯
+// Vela 只把 upColor／downColor 套到每個圖表格，外層工作區（面板、資料視窗）還是預設紅綠，這裡統一換成 colors.js 的顏色
+{
+  const st = document.createElement('style');
+  st.textContent = `.vela-workspace, .vela-workspace *, .vela-ui { --vela-up: ${UP} !important; --vela-down: ${DOWN} !important; --vela-profit: ${UP} !important; --vela-loss: ${DOWN} !important; }`;
+  document.head.appendChild(st);
+}
 wrapIndicators(); // Vela 建立圖表時才註冊內建指標（RSI、MACD…），這時候才能替它們加上選取標記
 
 const chart = () => ws.chart;
