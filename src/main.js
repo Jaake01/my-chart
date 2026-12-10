@@ -1,3 +1,4 @@
+import { UP, DOWN } from './colors.js';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
@@ -335,8 +336,8 @@ const ws = new VelaWorkspace('#chart', {
   priceAxis: { ticks: (ctx) => axisTicks(ctx) },
   providers: { local: () => provider },
   drawings: { clearOnSymbolChange: true }, // 畫線依代號分開
-  upColor: '#089981', // 綠漲
-  downColor: '#f23645', // 紅跌
+  upColor: UP, // 綠漲（src/colors.js）
+  downColor: DOWN, // 紅跌
   topbar: {
     left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'mc.fng', 'undo-redo'],
     right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.sync', 'mc.account'],

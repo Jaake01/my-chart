@@ -7,6 +7,7 @@
 // - 只是顯示用：不寫進日 K 快取、不存檔；正規時段一開盤，Worker 不再給 ext，這根就消失、換成正式 K 棒。
 // - 高低要跨重新整理保留，記在 localStorage（同一根正式 K 棒之後才算，換了就重來）。
 
+import { UP, DOWN } from './colors.js';
 import { registerRendererLayer } from '@luxalgo/vela/plugin';
 
 const LAYER = 'my.extcandle';
@@ -88,7 +89,7 @@ export function registerExtCandle(getChart, symbolOf) {
           const sp = coords.bodySpacing?.() ?? 8;
           const bw = Math.max(3, Math.min(sp * 0.7, 24));
           const isUp = q.c >= q.o;
-          const color = isUp ? theme?.upColor || '#089981' : theme?.downColor || '#f23645';
+          const color = isUp ? theme?.upColor || UP : theme?.downColor || DOWN;
 
           g.setTransform(dpr, 0, 0, dpr, 0, 0);
           g.save();
@@ -124,7 +125,7 @@ export function registerExtCandle(getChart, symbolOf) {
 // 左上角圖例（開 高 低 收 漲跌）那一行後面加「☾ 夜盤  報價 12/9 14:23」。圖例是 Vela 的 DOM，會重畫，所以用 MutationObserver 補回去。
 const LEGEND_CLS = 'mc-ext-time';
 const SVG = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const ICON = {
+export const SES_ICON = {
   overnight: SVG('<path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z"/>'),
   post: SVG('<path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z"/>'),
   pre: SVG('<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>'),
@@ -133,11 +134,11 @@ function setupLegendTime(getChart, symbolOf) {
   const style = document.createElement('style');
   style.textContent = `
 .${LEGEND_CLS}{margin-left:8px;display:inline-flex;align-items:center;gap:6px;color:#d1d4dc;white-space:nowrap;font-variant-numeric:tabular-nums}
-.${LEGEND_CLS} .pill{display:inline-flex;align-items:center;gap:3px;padding:0 6px;height:18px;border-radius:4px;font-size:12px;line-height:18px}
+.${LEGEND_CLS} .pill{display:inline-flex;align-items:center;gap:3px;justify-content:center;width:20px;height:18px;border-radius:4px;font-size:12px;line-height:18px}
 .${LEGEND_CLS} .pill[data-s=overnight]{background:rgba(126,87,194,.28);color:#d1c4e9}
 .${LEGEND_CLS} .pill[data-s=pre]{background:rgba(255,152,0,.22);color:#ffe0b2}
 .${LEGEND_CLS} .pill[data-s=post]{background:rgba(41,98,255,.25);color:#bbdefb}
-.${LEGEND_CLS} .pill svg{width:12px;height:12px}`;
+.${LEGEND_CLS} .pill svg{width:13px;height:13px}`;
   document.head.appendChild(style);
   let raf = 0;
   const apply = () => {
@@ -153,8 +154,8 @@ function setupLegendTime(getChart, symbolOf) {
         const name = SESSION_LABEL[q.session] ?? '延長';
         const t = fmtTime(q.time);
         text = `${q.session}|${t}`;
-        // 仿 TradingView：時段用小色塊（☾ 夜盤），後面白字寫報價時間
-        html = `<span class="pill" data-s="${q.session}">${ICON[q.session] ?? ''}${name}</span><span>報價 ${t}</span>`;
+        // 仿 TradingView：時段只用小色塊符號（☀ 盤前、☾ 盤後藍／夜盤紫），滑鼠移上去顯示文字；後面白字寫報價時間
+        html = `<span class="pill" data-s="${q.session}" title="${name}">${SES_ICON[q.session] ?? ''}</span><span>報價 ${t}</span>`;
       }
     } catch {}
     // 只放在主圖（K 線）那一行；副圖指標的圖例沒有 .vela-sl-change

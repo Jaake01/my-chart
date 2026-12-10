@@ -11,6 +11,7 @@
 
 import { registerSidePanel, registerIcon } from '@luxalgo/vela/plugin';
 import { UP, DOWN } from './indicators.js';
+import { SES_ICON } from './extCandle.js';
 import { iconUrl } from './symbolIcon.js';
 
 registerIcon(
@@ -20,7 +21,7 @@ registerIcon(
 
 export const WATCHLIST_PANEL = 'mc.watchlist';
 
-const SES_TAG = { pre: '盤前', post: '盤後', overnight: '夜' };
+const SES_NAME = { pre: '盤前', post: '盤後', overnight: '夜盤' };
 const refreshers = new Set();
 /** 清單從外部（例如雲端同步）改變時呼叫，重畫面板 */
 export function refreshWatchlist() { for (const f of refreshers) f(); }
@@ -65,7 +66,8 @@ const CSS = `
 .mc-wl-sym b{font-weight:600}
 .mc-wl-sym small{color:#d1d4dc;font-size:11px;overflow:hidden;text-overflow:ellipsis}
 .mc-wl-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.mc-wl-ses{font-size:10px;opacity:.7;margin-right:3px;font-weight:400}
+.mc-wl-ses{display:inline-flex;vertical-align:-2px;margin-right:4px}.mc-wl-ses svg{width:12px;height:12px}
+.mc-wl-ses[data-s=pre]{color:#ffb74d}.mc-wl-ses[data-s=post]{color:#64b5f6}.mc-wl-ses[data-s=overnight]{color:#b39ddb}
 .mc-wl-del{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;display:none;place-items:center;border:0;border-radius:4px;background:#2a2e39;cursor:pointer;font-size:12px;color:#d1d4dc}
 .mc-wl-row:hover .mc-wl-del{display:grid}
 .mc-wl-del:hover{background:#434651;color:#fff}
@@ -227,7 +229,9 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
         if (sm?.ses) {
           const tag = document.createElement('span');
           tag.className = 'mc-wl-ses';
-          tag.textContent = SES_TAG[sm.ses] ?? '';
+          tag.dataset.s = sm.ses;
+          tag.title = SES_NAME[sm.ses] ?? '';
+          tag.innerHTML = SES_ICON[sm.ses] ?? '';
           el.price.prepend(tag);
         }
         el.pct.textContent = chg == null ? '—' : `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
