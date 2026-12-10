@@ -59,3 +59,18 @@ export async function watchDoc(path, cb) {
   if (!a) return () => {};
   return a.fs.onSnapshot(a.fs.doc(a.db, ...path), (snap) => cb(snap.exists() ? snap.data() : null), (e) => cb(null, e));
 }
+
+/**
+ * 交易：讀出雲端目前那份 → fn(data|null) 算出要寫的新內容（回傳 null 表示不用寫）→ 寫入。
+ * 兩台電腦同時存檔時，Firestore 會讓其中一邊重跑 fn，不會互相蓋掉。回傳 fn 最後一次的回傳值。
+ */
+export async function transact(path, fn) {
+  const a = await load();
+  const ref = a.fs.doc(a.db, ...path);
+  return a.fs.runTransaction(a.db, async (tx) => {
+    const snap = await tx.get(ref);
+    const out = fn(snap.exists() ? snap.data() : null);
+    if (out?.write) tx.set(ref, out.write);
+    return out;
+  });
+}

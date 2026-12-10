@@ -3,7 +3,7 @@
 // - 報價來自 Cloudflare Worker 回傳的 ext：{ price, time, session }（worker/stock-live.js）
 // - 日 K 圖上，在最後一根正式 K 棒後面一格畫一根半透明、虛框的 K 棒：
 //   開＝最近一次正規收盤，高／低＝收盤後到現在看到的最高／最低，收＝最新報價。
-//   旁邊標「夜盤 369.83」；報價時間寫在左上角圖例那一行的漲跌後面（寫在 K 棒旁邊會擋到圖）。
+//   K 棒旁邊不加文字；時段和報價時間寫在左上角圖例那一行的漲跌後面。
 // - 只是顯示用：不寫進日 K 快取、不存檔；正規時段一開盤，Worker 不再給 ext，這根就消失、換成正式 K 棒。
 // - 高低要跨重新整理保留，記在 localStorage（同一根正式 K 棒之後才算，換了就重來）。
 
@@ -113,23 +113,7 @@ export function registerExtCandle(getChart, symbolOf) {
           g.setLineDash([3, 2]);
           g.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(top) + 0.5, Math.round(bw) - 1, Math.max(1, Math.round(h) - 1));
           g.setLineDash([]);
-          // 標籤：「夜盤 369.83」＋報價時間
-          g.globalAlpha = 1;
-          g.font = '11px -apple-system, "Segoe UI", "Noto Sans TC", sans-serif';
-          g.textBaseline = 'bottom';
-          const line1 = `${SESSION_LABEL[q.session] ?? '延長'} ${q.c}`;
-          const tw = g.measureText(line1).width;
-          // 右邊放得下就放 K 棒右邊，不然（K 棒貼著價格軸）放左邊
-          const right = x + bw / 2 + 4 + tw <= coords.width - 2;
-          g.textAlign = right ? 'left' : 'right';
-          const lx = right ? x + bw / 2 + 4 : x - bw / 2 - 4;
-          const ly = Math.min(bounds.top + bounds.height - 2, Math.max(bounds.top + 26, y(q.h) - 4));
-          g.globalAlpha = 0.8; // 文字底色，免得跟後面的 K 棒混在一起
-          g.fillStyle = theme?.background || '#131722';
-          g.fillRect(right ? lx - 2 : lx - tw - 2, ly - 14, tw + 4, 14);
-          g.globalAlpha = 1;
-          g.fillStyle = color;
-          g.fillText(line1, lx, ly);
+          // 旁邊不標「夜盤 369.83」：使用者不要（2026-12-10），時段和報價時間只寫在左上角圖例
           g.restore();
         },
       };

@@ -33,6 +33,8 @@
   { "symbol": "ROK", "name_zh": "羅克韋爾自動化", "source": "yahoo", "market": "us" },
   { "symbol": "MRVL", "name_zh": "邁威爾", "source": "yahoo", "market": "us" },
   { "symbol": "MU", "name_zh": "美光", "source": "yahoo", "market": "us" },
+  { "symbol": "ANT", "name_zh": "Anthropic", "source": "yahoo", "market": "us" },
+  { "symbol": "ORCL", "name_zh": "甲骨文", "source": "yahoo", "market": "us" },
   { "symbol": "0050.TW", "name_zh": "元大台灣50", "source": "yahoo", "market": "tw", "badge": "50", "color": "#c62828" },
   { "symbol": "0056.TW", "name_zh": "元大高股息", "source": "yahoo", "market": "tw", "badge": "56", "color": "#c62828" },
   { "symbol": "2330.TW", "name_zh": "台積電", "source": "yahoo", "market": "tw" },
