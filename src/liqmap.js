@@ -15,6 +15,9 @@
 // 結構：native indicator（my.liqmap）抓資料、計算，用 pushData 交給同名的 renderer layer 畫；
 // 圖上方另外有一條小控制列（時間窗、範圍、摘要），見 setupLiqmapBar。
 
+import { UP, DOWN, fresh } from './colors.js';
+// 存著舊預設紅綠色的設定換成新色（見 colors.js）
+const freshAll = (inp) => Object.fromEntries(Object.entries(inp ?? {}).map(([k, v]) => [k, typeof v === 'string' ? fresh(v, v) : v]));
 import * as prefs from './prefs.js';
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 import { registerOverlayHit, showMenu } from './interact.js';
@@ -203,9 +206,10 @@ function rgba(c, a) {
 }
 
 function styleOf(inp) {
+  inp = freshAll(inp);
   const op = (k, d) => Math.max(0, Math.min(100, Number(inp[k] ?? d))) / 100;
-  const long = inp.longColor || '#f23645';
-  const short = inp.shortColor || '#22ab94';
+  const long = inp.longColor || DOWN;
+  const short = inp.shortColor || UP;
   return {
     longBar: rgba(long, op('barOpacity', 80)),
     shortBar: rgba(short, op('barOpacity', 80)),
@@ -247,20 +251,20 @@ const int = (key, title, defval, min, max, step, group) => ({ key, title, type: 
 const schema = [
   { key: 'win', title: '時間窗', type: 'string', defval: '24H', options: Object.keys(WINDOWS), group: '清算地圖' },
   { key: 'range', title: '價格範圍', type: 'string', defval: '全部', options: Object.keys(RANGES), group: '清算地圖' },
-  color('longColor', '多單顏色', '#f23645'),
-  color('shortColor', '空單顏色', '#22ab94'),
+  color('longColor', '多單顏色', DOWN),
+  color('shortColor', '空單顏色', UP),
   color('boxColor', '底框顏色', '#131722'),
   { ...int('barOpacity', '橫條不透明度（%）', 80, 10, 100, 5, '橫條與底框'), tab: '樣式' },
   { ...int('boxOpacity', '底框不透明度（%）', 86, 0, 100, 5, '橫條與底框'), tab: '樣式' },
   ...lineInputs('boxBorder', '底框邊框', { color: '#363a45' }),
-  ...lineInputs('cumLong', '多單累計線', { color: '#f23645', width: 2 }),
-  ...lineInputs('cumShort', '空單累計線', { color: '#22ab94', width: 2 }),
+  ...lineInputs('cumLong', '多單累計線', { color: DOWN, width: 2 }),
+  ...lineInputs('cumShort', '空單累計線', { color: UP, width: 2 }),
   ...lineInputs('price', '現價線', { color: '#2962ff', style: 'dashed' }),
   ...lineInputs('axisGrid', '刻度格線', { color: '#787b862e' }),
-  fillInput('cumLongFill', '多單累計區域', '#f2364529'),
-  fillInput('cumShortFill', '空單累計區域', '#22ab9429'),
-  fillInput('longTagBg', '多單累計標籤底色', '#f23645f2'),
-  fillInput('shortTagBg', '空單累計標籤底色', '#22ab94f2'),
+  fillInput('cumLongFill', '多單累計區域', DOWN + '29'),
+  fillInput('cumShortFill', '空單累計區域', UP + '29'),
+  fillInput('longTagBg', '多單累計標籤底色', DOWN + 'f2'),
+  fillInput('shortTagBg', '空單累計標籤底色', UP + 'f2'),
   fillInput('tipBg', '滑鼠提示底色', '#1e222df2'),
   ...textInputs('tagText', '累計標籤文字', { color: '#ffffff', size: 11 }),
   ...textInputs('axisText', '刻度文字', { color: '#d1d4dc', size: 10 }),
@@ -579,9 +583,9 @@ const CSS = `
 .mc-liqbar-gear { border: 0; background: transparent; color: #d1d4dc; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .mc-liqbar-gear:hover { color: #fff; }
 .mc-liqbar-sum b { color: #fff; font-weight: 600; }
-.mc-liqbar-sum .up { color: var(--short, #22ab94); } .mc-liqbar-sum .dn { color: var(--long, #f23645); }
+.mc-liqbar-sum .up { color: var(--short, ${UP}); } .mc-liqbar-sum .dn { color: var(--long, ${DOWN}); }
 .mc-liqbar-tot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-top: 2px; }
-.mc-liqbar-tot .dn { color: var(--long, #f23645); } .mc-liqbar-tot .up { color: var(--short, #22ab94); }
+.mc-liqbar-tot .dn { color: var(--long, ${DOWN}); } .mc-liqbar-tot .up { color: var(--short, ${UP}); }
 .mc-liqbar-ratio { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a2e39; }
 .mc-liqbar-ratio i { display: block; height: 100%; }
 `;
@@ -600,7 +604,7 @@ export function setupLiqmapBar({ chart, anchor }) {
     <div class="mc-liqbar-row"><span class="mc-liqbar-title">清算地圖（估計）</span></div>
     <div class="mc-liqbar-sum"></div>
     <div class="mc-liqbar-tot"><span class="dn"></span><span class="up"></span></div>
-    <div class="mc-liqbar-ratio"><i style="background:var(--long, #f23645)"></i><i style="background:var(--short, #22ab94)"></i></div>`;
+    <div class="mc-liqbar-ratio"><i style="background:var(--long, ${DOWN})"></i><i style="background:var(--short, ${UP})"></i></div>`;
   const row = bar.querySelector('.mc-liqbar-row');
   const title = bar.querySelector('.mc-liqbar-title');
   const sum = bar.querySelector('.mc-liqbar-sum');
@@ -691,8 +695,8 @@ export function setupLiqmapBar({ chart, anchor }) {
     bar.style.display = show ? '' : 'none';
     if (!show) return;
     const inp = handle()?.inputValues() ?? {};
-    bar.style.setProperty('--long', inp.longColor || '#f23645');
-    bar.style.setProperty('--short', inp.shortColor || '#22ab94');
+    bar.style.setProperty('--long', fresh(inp.longColor, DOWN));
+    bar.style.setProperty('--short', fresh(inp.shortColor, UP));
     for (const b of bar.querySelectorAll('.mc-liqbar-seg button')) b.setAttribute('aria-pressed', String(inp[b.dataset.key] === b.textContent));
     const hasData = !!v?.levels?.length && !v.notBtc;
     tot.style.display = hasData ? '' : 'none';

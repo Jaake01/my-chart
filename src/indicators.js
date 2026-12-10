@@ -11,7 +11,8 @@
 import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 import { lineInputs, fillInput, textInputs, lineOf } from './styleInputs.js';
 
-export const UP = '#089981';
+export { UP, DOWN } from './colors.js';
+import { UP, DOWN, fresh } from './colors.js';
 
 /**
  * 自訂指標最近一次算出的數值，給「點線開設定」判斷點到哪條線用。
@@ -22,7 +23,6 @@ function remember(id, bars, lines) {
   lastValues.set(id, { times: new Map(bars.map((b, i) => [b.time, i])), lines });
 }
 
-export const DOWN = '#f23645';
 
 function sma(values, len) {
   const out = new Array(values.length).fill(null);
@@ -146,8 +146,8 @@ registerNativeIndicator({
   create: makeIndicator((bars, inp, id) => {
     // 取整數：圖例和數值不會出現一長串小數（BTC 成交量 30,508.98 → 30,509）
     const vols = bars.map((b) => (Number.isFinite(b.volume) ? Math.round(b.volume) : null));
-    const up = inp.upColor || UP;
-    const down = inp.downColor || DOWN;
+    const up = fresh(inp.upColor, UP);
+    const down = fresh(inp.downColor, DOWN);
     // 跟 TradingView 一樣：收盤 >= 開盤為上漲色
     const alpha = Math.round(Math.max(10, Math.min(100, Number(inp.barOpacity) || 70)) * 2.55).toString(16).padStart(2, '0');
     const withAlpha = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c + alpha : c); // 已經自帶透明度的顏色就照用

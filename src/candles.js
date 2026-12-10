@@ -2,6 +2,7 @@
 // Vela 內建：每根 K 棒寬度 < 3px 就只畫一條細線（看不出開收），< 1px 才合併。
 // 這一層畫在 K 線「後面」（below-data），每根 K 棒寬度 < WIDE_PX 時，
 // 用比較寬的實體（只留 1 個裝置像素左右的間隔）補畫；Vela 原本的細線疊在上面、同顏色，看起來就是正常的 K 棒。
+import { UP, DOWN } from './colors.js';
 import { registerRendererLayer } from '@luxalgo/vela/plugin';
 
 const WIDE_PX = 6; // 每根 K 棒佔的寬度（CSS px）小於這個才補畫；更寬時 Vela 自己畫得很清楚
@@ -35,8 +36,8 @@ registerRendererLayer({
         g.beginPath();
         g.rect(0, clipTop, canvas.width, clipH);
         g.clip();
-        const up = theme?.upColor || '#089981';
-        const down = theme?.downColor || '#f23645';
+        const up = theme?.upColor || UP;
+        const down = theme?.downColor || DOWN;
         const y = (p) => Math.round(coords.priceToY(p, scale, bounds) * dpr);
         for (const isUp of [true, false]) {
           g.fillStyle = isUp ? up : down;
