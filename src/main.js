@@ -137,8 +137,10 @@ registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2
 registerIcon('mc-import', svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'));
 registerIcon('mc-gear', svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'));
 registerIcon('mc-trash', svg('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>'));
+registerIcon('mc-sync', svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>'));
 registerIcon('mc-user', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'));
 
+let syncBusy = false; // 手動同步中（工具列按鈕會讀，要在註冊按鈕前宣告）
 const TF_FAVS = ['1D', 'W', '1M'];
 const SNAP_NEXT = { off: 'weak', weak: 'strong', strong: 'off' };
 const SNAP_NAME = { off: '關閉', weak: '弱', strong: '強' };
@@ -254,6 +256,15 @@ registerWidgetAction({
   run: () => importJson(),
 });
 registerWidgetAction({
+  id: 'mc.sync',
+  target: 'topbar',
+  label: '立即同步到雲端（Ctrl+S）。平常每次修改後 1 秒會自動上傳；亮起表示有還沒上傳的修改',
+  icon: 'mc-sync',
+  iconOnly: true,
+  active: () => syncBusy || store.pendingCount() > 0,
+  run: () => syncNow(),
+});
+registerWidgetAction({
   id: 'mc.account',
   target: 'topbar',
   label: '登入／登出 Google（同步畫線與設定）',
@@ -309,7 +320,7 @@ const ws = new VelaWorkspace('#chart', {
   downColor: '#f23645', // 紅跌
   topbar: {
     left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'undo-redo'],
-    right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.account'],
+    right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.sync', 'mc.account'],
   },
 });
 window.ws = ws; // 方便在 DevTools 除錯
@@ -503,6 +514,10 @@ const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
 ws.keymap.register({ id: 'mc.cost', keys: 'alt+c', label: 'BTC 持有者成本線', category: '指標', run: () => toggleCost() });
 ws.keymap.register({ id: 'mc.vwapcost', keys: 'alt+k', label: '成本線（短／中／長期）', category: '指標', run: () => toggleVwapCost() });
+// Ctrl+S（Mac：⌘S）：立即同步，不要跳出瀏覽器的「另存網頁」
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); syncNow(); }
+});
 ws.keymap.register({ id: 'mc.liqmap', keys: 'alt+m', label: 'BTC 清算地圖', category: '指標', run: () => toggleLiqmap() });
 ws.keymap.register({
   id: 'drawings.fib',
@@ -714,6 +729,26 @@ function importJson() {
     }
   };
   input.click();
+}
+
+// 手動「立即同步」：平常改完 1 秒就自動上傳，這顆按鈕（或 Ctrl+S）是想確定的時候用
+async function syncNow() {
+  if (!store.status.enabled) { toast('尚未設定 Firebase：目前只存在這台瀏覽器（見 README）', 'error'); return; }
+  if (!store.status.user) { toast('還沒登入 Google，目前只存在這台瀏覽器。按右上角人像登入後才會同步', 'error'); return; }
+  if (!navigator.onLine) { toast(`目前離線，${store.pendingCount()} 筆修改會在恢復網路後自動上傳`, 'error'); return; }
+  if (syncBusy) return;
+  syncBusy = true;
+  ws.refreshActions?.();
+  try {
+    // 先把畫面上最新的狀態存進本機（沒變的欄位不會重傳）
+    if (drawingsSymbol && !loadingDrawings) store.saveDrawings(drawingsSymbol, snapshotDrawings());
+    const r = await store.syncNow(drawingsSymbol ? [store.drawingsKey(drawingsSymbol)] : []);
+    if (r.error) toast(r.error, 'error');
+    else toast(`已同步 ${r.at.toLocaleTimeString('zh-TW', { hour12: false })}${r.pending ? `（還有 ${r.pending} 筆待上傳）` : '，全部都在雲端了'}`);
+  } finally {
+    syncBusy = false;
+    ws.refreshActions?.();
+  }
 }
 
 async function account() {
@@ -936,18 +971,20 @@ ws.chart.ready().then(async () => {
     refreshWatchlist();
   };
   let unwatchSettings = null;
-  // 回到這個分頁時，再跟雲端比一次（手機切回瀏覽器時特別有用）
+  // 回到這個分頁時，再跟雲端比一次（手機切回瀏覽器、另一台電腦改過時特別有用）
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && store.status.user) loadDrawingsFor(drawingsSymbol);
+    if (document.visibilityState !== 'visible' || !store.status.user) return;
+    store.loadSettings(); // 有比較新的欄位會經由 watchSettings 的 callback 套用
+    loadDrawingsFor(drawingsSymbol);
   });
   await store.initAuth(async (user) => {
     unwatchSettings?.();
     unwatchSettings = null;
     if (!user) { unwatchDrawings?.(); unwatchDrawings = null; return; }
     toast(`已登入：${user.email}，畫線會自動同步`);
-    const remote = await store.loadSettings(); // 比 updated_at，新的那份勝出
-    if (remote) applyRemoteSettings(remote);
+    // 先掛上監聽再比對：逐欄位合併，雲端較新的欄位（例如另一台電腦排好的清單順序）會經由 callback 套用
     unwatchSettings = await store.watchSettings(applyRemoteSettings);
+    await store.loadSettings();
     await loadDrawingsFor(symbolOf(chart().market?.symbol));
   });
 });
