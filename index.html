@@ -18,6 +18,8 @@
     /* 網站不要有灰字：Vela 的次要文字（圖例的「· LOCAL · 1D」「開 高 低 收」、選單和設定視窗的說明）改成跟主要文字一樣白。
        「不能按」用的 --vela-fg-faint 不改，才看得出不能按。 */
     .vela-workspace, .vela-workspace *, .vela-ui { --vela-fg-muted: #d1d4dc !important; }
+    /* 只在某些代號出現的工具列按鈕（BTC 持有者成本、清算地圖、恐慌貪婪指數）藏起來時，空的位置仍佔一個間距，看起來像缺一格 */
+    .vela-widget-action-pin:empty { display: none; }
     #chart { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   </style>
 </head>
