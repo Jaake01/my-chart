@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name != 'pull_request' && github.ref_name || '' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -48,8 +50,10 @@ jobs:
           if git diff --cached --quiet; then echo "沒有變化"; exit 0; fi
           git commit -m "清算紀錄 $(date -u +%Y-%m-%dT%H:%MZ)"
           # 跟 update-and-deploy 同時 push 時會被拒絕，重試幾次
+          # rebase 失敗要先 abort，不然之後幾次重試都會卡在衝突狀態；同一個檔案兩邊都改時用這次剛抓的
           for i in 1 2 3 4; do
-            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
             sleep $((i * 10))
           done
           exit 1
