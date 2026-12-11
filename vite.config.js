@@ -87,6 +87,27 @@ const LAST_PRICE_PATCHES = [
     'const last = scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return;',
     'const last = globalThis.__mcLastPrice?.(scene) ?? scene.bars[n - 1];\n    const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);\n    if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return;',
   ],
+  // 延長時段時，標籤多一行「漲跌%」（對正規收盤）：globalThis.__mcLastSub(scene) 回傳文字就多畫一行，佔的高度也跟著加
+  [
+    'return { top: y - 8, height: scene.showPriceLabel && countdown ? 32 : 16, fixed: true };',
+    'return { top: y - 8, height: (scene.showPriceLabel && countdown ? 32 : 16) + (scene.showPriceLabel && globalThis.__mcLastSub?.(scene) ? 16 : 0), fixed: true };',
+  ],
+  [
+    '    if (showLabel && cdText !== null) {\n      const w2 =',
+    '    const mcSub = showLabel ? globalThis.__mcLastSub?.(scene) : null;\n' +
+      '    if (mcSub) {\n' +
+      '      const lines = cdText !== null ? [priceText, mcSub, cdText] : [priceText, mcSub];\n' +
+      '      const w3 = Math.max(...lines.map((t) => ctx.measureText(t).width)) + PAD;\n' +
+      '      ctx.fillStyle = color;\n' +
+      '      ctx.fillRect(x, y - 8, w3, 16 * lines.length);\n' +
+      '      ctx.fillStyle = textColor;\n' +
+      '      ctx.textAlign = "left";\n' +
+      '      lines.forEach((t, i) => ctx.fillText(t, x + PAD / 2, y + 16 * i));\n' +
+      '      ctx.textAlign = "start";\n' +
+      '      return;\n' +
+      '    }\n' +
+      '    if (showLabel && cdText !== null) {\n      const w2 =',
+  ],
 ];
 const extLastPrice = () => ({
   name: 'vela-ext-last-price',

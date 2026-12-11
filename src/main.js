@@ -110,10 +110,9 @@ startLiveSummary(SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symb
 for (const s of SYMBOLS.filter((x) => x.source === 'yahoo')) {
   watchStock(s.symbol, ({ bars, ext }) => {
     const cur = bars.at(-1);
-    // 美股盤前／盤後／夜盤：清單顯示那個時段的最新價，漲跌％對最近一次正規收盤；圖上另外畫暫時 K 棒（extCandle.js）
+    // 美股盤前／盤後／夜盤：清單照樣顯示正規收盤和收盤漲跌；延長時段的價格和漲跌只畫在圖上（暫時 K 棒＋現價線標籤，extCandle.js）
     setExtQuote(s.symbol, ext, cur);
-    if (ext && Number.isFinite(ext.price)) publishLive(s.symbol, { t: cur.t, c: ext.price, prev: cur.c, ses: ext.session });
-    else publishLive(s.symbol, { t: cur.t, c: cur.c, prev: bars.length > 1 ? bars.at(-2).c : null });
+    publishLive(s.symbol, { t: cur.t, c: cur.c, prev: bars.length > 1 ? bars.at(-2).c : null });
   });
 }
 

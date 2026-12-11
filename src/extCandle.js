@@ -63,6 +63,13 @@ export function registerExtCandle(getChart, symbolOf) {
       return undefined;
     }
   };
+  // 現價標籤第二行：延長時段價對正規收盤的漲跌%（清單只顯示收盤，2026-12-11）
+  globalThis.__mcLastSub = (scene) => {
+    const last = globalThis.__mcLastPrice(scene);
+    if (!last || !last.open) return null;
+    const chg = (last.close / last.open - 1) * 100;
+    return `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+  };
   registerRendererLayer({
     id: LAYER,
     placement: 'above-data',
