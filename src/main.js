@@ -6,6 +6,7 @@ import { lastValues, COST_TYPE, VWAP_COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
 import { MARGIN_TYPE, marginApplies } from './margin.js';
 import { FNG_TYPE, fngApplies } from './fng.js';
+import { ETF_TYPE, etfApplies } from './etf.js';
 import { viewport as vp } from './candles.js';
 import { setupInteraction } from './interact.js';
 import { installSelectionMarks, wrapIndicators } from './selection.js';
@@ -132,6 +133,7 @@ registerIcon('mc-magnet', svg('<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h
 registerIcon('mc-cost', svg('<path d="M3 20h18"/><path d="M4 16c3-1 5-6 8-6s5 3 8 2"/><path d="M4 12c3-2 5-7 8-7s5 4 8 3" stroke-dasharray="2 2"/>'));
 registerIcon('mc-vwapcost', svg('<path d="M3 20h18"/><path d="M4 7c4 0 6 3 9 3s5-2 7-2"/><path d="M4 12c4 0 6 2 9 2s5-1 7-1"/><path d="M4 17c4 0 6-1 9-1s5 0 7 0"/>'));
 registerIcon('mc-fng', svg('<path d="M3.5 17a8.5 8.5 0 0 1 17 0"/><path d="M12 17l4-5"/><circle cx="12" cy="17" r="1.2" fill="currentColor"/><path d="M5.5 11.5l1.2.8M12 8.5V10M18.5 11.5l-1.2.8"/>'));
+registerIcon('mc-etf', svg('<path d="M4 20h16"/><path d="M7 12v-5M12 12V4M17 12v-3" stroke-width="2.4"/><path d="M7 14v3M17 14v4" opacity=".55" stroke-width="2.4"/>'));
 registerIcon('mc-liqmap', svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h6v3H3zM9 13h7v3H9zM14 6h7v3h-7z" fill="currentColor" stroke="none" opacity=".7"/>'));
 registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
 registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
@@ -249,6 +251,24 @@ registerWidgetAction({
   active: (ctx) => !!findInd(ctx.chart, FNG_TYPE),
   run: (ctx) => toggleFng(ctx.chart),
 });
+// ETF 流量（副圖）：只有 BTC、ETH、SOL 有資料，其他代號不顯示這顆按鈕
+const onEtf = (ctx) => { try { return etfApplies(ctx.chart.market?.symbol); } catch { return false; } };
+const toggleEtf = (c = chart()) => {
+  if (!etfApplies(c.market?.symbol) && !findInd(c, ETF_TYPE)) { toast('ETF 流量只有 BTC、ETH、SOL 的資料'); return; }
+  toggleInd(ETF_TYPE, 'ETF 流量', c);
+};
+registerWidgetAction({
+  id: 'mc.etf',
+  target: 'topbar',
+  label: 'ETF 流量（現貨 ETF 淨流入／流出，副圖，Alt+E）',
+  icon: 'mc-etf',
+  iconOnly: true,
+  align: 'left',
+  mobile: 'menu',
+  when: onEtf,
+  active: (ctx) => !!findInd(ctx.chart, ETF_TYPE),
+  run: (ctx) => toggleEtf(ctx.chart),
+});
 registerWidgetAction({
   id: 'mc.hide',
   target: 'topbar',
@@ -338,7 +358,7 @@ const ws = new VelaWorkspace('#chart', {
   upColor: UP, // 綠漲（src/colors.js）
   downColor: DOWN, // 紅跌
   topbar: {
-    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'mc.fng', 'undo-redo'],
+    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'mc.fng', 'mc.etf', 'undo-redo'],
     right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.sync', 'mc.account'],
   },
 });
@@ -539,6 +559,7 @@ const toast = (m, kind) => { try { ws.toast(m, kind); } catch { console.log(m); 
 // Alt+F 斐波那契（workspace 內建只有 Alt+T / Alt+H / Alt+V）
 ws.keymap.register({ id: 'mc.cost', keys: 'alt+c', label: 'BTC 持有者成本線', category: '指標', run: () => toggleCost() });
 ws.keymap.register({ id: 'mc.vwapcost', keys: 'alt+k', label: '成本線（短／中／長期）', category: '指標', run: () => toggleVwapCost() });
+ws.keymap.register({ id: 'mc.etf', keys: 'alt+e', label: 'ETF 流量', category: '指標', run: () => toggleEtf() });
 ws.keymap.register({ id: 'mc.fng', keys: 'alt+g', label: '恐慌貪婪指數', category: '指標', run: () => toggleFng() });
 // Ctrl+S（Mac：⌘S）：立即同步，不要跳出瀏覽器的「另存網頁」
 window.addEventListener('keydown', (e) => {
@@ -923,6 +944,7 @@ ws.chart.ready().then(async () => {
     const PARKABLE = [
       { type: MARGIN_TYPE, applies: marginApplies, name: '融資餘額', where: '台股（上市股票、ETF、加權指數）', back: '切到台股' },
       { type: FNG_TYPE, applies: fngApplies, name: '恐慌貪婪指數', where: '加密貨幣、標普500、0050／加權指數', back: '切到這些代號' },
+      { type: ETF_TYPE, applies: etfApplies, name: 'ETF 流量', where: 'BTC、ETH、SOL', back: '切到這些幣' },
     ];
     let busy = false;
     const check = () => {
