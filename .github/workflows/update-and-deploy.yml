@@ -37,7 +37,11 @@ jobs:
       sentiment_ok: ${{ steps.sentiment.outcome == 'success' }}
       etf_ok: ${{ steps.etf.outcome == 'success' }}
     steps:
+      # 排程／push 都從分支「現在」的最新 commit 開始，不是觸發當下的那個 commit：
+      # 前一次 run 排隊時可能已經推了新資料，從舊 commit 開始抓，推送時就會跟它衝突（2026-12-11 合併 #50 時發生過）
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name != 'pull_request' && github.ref_name || '' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -98,9 +102,12 @@ jobs:
             echo "資料沒有變化"
           else
             git commit -m "資料更新 $(date -u +%Y-%m-%dT%H:%MZ)"
-            # 每小時的清算紀錄也會 push，撞到時重試
+            # 每小時的清算紀錄（record-liquidations）也會 push，撞到時重新 rebase 再推。
+            # 兩邊都改到同一個資料檔時用這次剛抓的版本（-X theirs：rebase 時 theirs 是自己這次的 commit）；
+            # 資料檔都是單行 JSON，等於整個檔案用新的。rebase 失敗要先 abort，不然之後幾次重試都會卡在衝突狀態。
             for i in 1 2 3 4; do
-              git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break
+              if git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; then break; fi
+              git rebase --abort 2>/dev/null || true
               [ "$i" = 4 ] && exit 1
               sleep $((i * 10))
             done
