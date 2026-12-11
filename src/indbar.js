@@ -143,7 +143,9 @@ export function setupIndbar({ chart, ws, toast, specs, defaults }) {
   // ---------------------------------------------------------------- 工具列：亮起來、文字按鈕、拖曳排序、右鍵
   const actions = new Map(); // id → desc（全部有 active 的上方按鈕，main.js 也登記進來）
   const topbarEl = () => document.querySelector('.vela-widget-topbar') ?? document;
+  const painters = [];
   function paint() {
+    for (const f of painters) try { f(); } catch {}
     const c = chart();
     if (!c) return;
     const ctx = { chart: c };
@@ -360,5 +362,7 @@ export function setupIndbar({ chart, ws, toast, specs, defaults }) {
     repaint,
     /** 其他有 active 狀態的上方按鈕：登記後也會亮起來 */
     noteAction(desc) { actions.set(desc.id, desc); return desc; },
+    /** 工具列每次重畫後要做的事（例如沒登入時把人像按鈕標成橘色） */
+    onPaint(fn) { painters.push(fn); },
   };
 }

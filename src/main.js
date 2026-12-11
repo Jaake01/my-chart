@@ -21,6 +21,7 @@ import { registerFrvpBox } from './frvpBox.js';
 import { registerExtCandle, setExtQuote } from './extCandle.js';
 import { setupFavbar } from './favbar.js';
 import { setupIndbar } from './indbar.js';
+import { setupLoginWarn } from './loginWarn.js';
 
 registerLocale(zhHant);
 // 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
@@ -936,11 +937,15 @@ ws.chart.ready().then(async () => {
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
   frameView();
 
+  // 沒登入時上方顯示警示、人像按鈕變橘色（工具列重畫後也要重新標）
+  const loginWarn = setupLoginWarn({ store, signIn: () => account() });
+  indbar.onPaint(() => loginWarn.update());
   let lastErr = null;
   store.onStatus((s) => {
     if (s.error && s.error !== lastErr) toast(s.error, 'error');
     lastErr = s.error;
     ws.refreshActions?.();
+    loginWarn.update();
   });
 
   const applyRemoteSettings = (remote) => {
