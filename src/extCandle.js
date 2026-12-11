@@ -65,6 +65,7 @@ export function registerExtCandle(getChart, symbolOf) {
   };
   // 現價標籤第二行：延長時段價對正規收盤的漲跌%（清單只顯示收盤，2026-12-11）
   globalThis.__mcLastSub = (scene) => {
+    if (localStorage.getItem('mc.subVariant')) return null;
     const last = globalThis.__mcLastPrice(scene);
     if (!last || !last.open) return null;
     const chg = (last.close / last.open - 1) * 100;
@@ -123,6 +124,45 @@ export function registerExtCandle(getChart, symbolOf) {
           g.setLineDash([]);
           // 旁邊不標「夜盤 369.83」：使用者不要（2026-12-10），時段和報價時間只寫在左上角圖例
           g.restore();
+          // 預覽：K 棒右邊寫漲跌（對正規收盤）；右邊空間不夠就往左縮、移到 K 棒上方，不被價格軸切掉
+          const v = localStorage.getItem('mc.subVariant');
+          if (v) {
+            const d = q.c - q.o;
+            const pct = (q.c / q.o - 1) * 100;
+            const sg = d >= 0 ? '+' : '';
+            g.save();
+            g.globalAlpha = 1;
+            g.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            g.textBaseline = 'middle';
+            const t1 = v === 'B' ? `${sg}${pct.toFixed(2)}%` : `${sg}${d.toFixed(2)} (${sg}${pct.toFixed(2)}%)`;
+            const t2 = `${sg}${pct.toFixed(2)}%`;
+            const tc1 = v === 'C' ? `${sg}${d.toFixed(2)}` : t1;
+            const w = v === 'A' ? g.measureText(t1).width : v === 'B' ? g.measureText(t1).width + 10 : Math.max(g.measureText(tc1).width, g.measureText(t2).width) + 12;
+            const hh = v === 'C' ? 34 : 18;
+            let lx = x + bw / 2 + 6;
+            let yc = y(q.c);
+            if (lx + w > coords.width - 4) {
+              lx = coords.width - 4 - w;
+              yc = y(q.h) - hh / 2 - 4;
+            }
+            if (v === 'A') {
+              g.fillStyle = color;
+              g.fillText(t1, lx, yc);
+            } else if (v === 'B') {
+              g.fillStyle = color;
+              g.beginPath(); g.roundRect(lx, yc - 9, w, 18, 3); g.fill();
+              g.fillStyle = '#fff';
+              g.fillText(t1, lx + 5, yc + 0.5);
+            } else if (v === 'C') {
+              g.fillStyle = 'rgba(19,23,34,.85)';
+              g.strokeStyle = color;
+              g.beginPath(); g.roundRect(lx + 0.5, yc - 16.5, w, 33, 4); g.fill(); g.stroke();
+              g.fillStyle = color;
+              g.fillText(tc1, lx + 6, yc - 7);
+              g.fillText(t2, lx + 6, yc + 8);
+            }
+            g.restore();
+          }
         },
       };
     },
