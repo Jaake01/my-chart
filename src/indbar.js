@@ -362,7 +362,7 @@ export function setupIndbar({ chart, ws, toast, specs, defaults }) {
     repaint,
     /** 其他有 active 狀態的上方按鈕：登記後也會亮起來 */
     noteAction(desc) { actions.set(desc.id, desc); return desc; },
-    /** 工具列每次重畫後要做的事（例如沒登入時把人像按鈕標成橘色） */
+    /** 工具列每次重畫後要做的事（例如沒登入時人像按鈕的驚嘆號） */
     onPaint(fn) { painters.push(fn); },
   };
 }
