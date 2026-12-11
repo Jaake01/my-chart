@@ -174,7 +174,8 @@ function settle(key, before, merged) {
 }
 
 // ---------------------------------------------------------------- 狀態
-export const status = { user: null, syncing: 0, error: null, lastSync: null, enabled: cloud.cloudEnabled() };
+// authKnown：Firebase 已經回報過登入狀態（之前 user 是 null 不代表沒登入，只是還不知道）
+export const status = { user: null, authKnown: false, syncing: 0, error: null, lastSync: null, enabled: cloud.cloudEnabled() };
 export const pendingCount = () => dirtyKeys().size;
 function notify() { for (const f of listeners) f(status); }
 export function onStatus(f) { listeners.add(f); f(status); return () => listeners.delete(f); }
@@ -282,6 +283,7 @@ export async function initAuth(onChange) {
   });
   await cloud.onUser(async (user) => {
     uid = user?.uid ?? null;
+    status.authKnown = true;
     status.user = user ? { name: user.displayName, email: user.email, photo: user.photoURL } : null;
     notify();
     await onChange(user);

@@ -21,6 +21,7 @@ import { registerFrvpBox } from './frvpBox.js';
 import { registerExtCandle, setExtQuote } from './extCandle.js';
 import { setupFavbar } from './favbar.js';
 import { setupIndbar } from './indbar.js';
+import { setupLoginWarn } from './loginWarn.js';
 
 registerLocale(zhHant);
 // 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
@@ -243,15 +244,21 @@ topAction({
   active: () => syncBusy || store.pendingCount() > 0,
   run: () => syncNow(),
 });
-registerWidgetAction({
+// 沒登入時提示文字改成說明後果（配合人像按鈕的驚嘆號，見 loginWarn.js）
+const accountLabel = () => (store.status.enabled && store.status.authKnown && !store.status.user
+  ? '還沒登入 Google：清單、畫線只存在這台電腦，其他電腦看不到。按這裡登入'
+  : '登入／登出 Google（同步畫線與設定）');
+let accountLabelNow = null;
+const registerAccount = () => { accountLabelNow = accountLabel(); registerWidgetAction({
   id: 'mc.account',
   target: 'topbar',
-  label: '登入／登出 Google（同步畫線與設定）',
+  label: accountLabelNow,
   icon: 'mc-user',
   iconOnly: true,
   active: () => !!store.status.user,
   run: () => account(),
-});
+}); };
+registerAccount();
 
 // 桌面版一開啟就打開自選清單（手機版面板會蓋住圖，所以不自動開）
 registerWidgetAttachment({
@@ -936,11 +943,16 @@ ws.chart.ready().then(async () => {
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
   frameView();
 
+  // 沒登入時人像按鈕多一個橘色驚嘆號（工具列重畫後也要重新標）
+  const loginWarn = setupLoginWarn({ store });
+  indbar.onPaint(() => loginWarn.update());
   let lastErr = null;
   store.onStatus((s) => {
     if (s.error && s.error !== lastErr) toast(s.error, 'error');
     lastErr = s.error;
+    if (accountLabel() !== accountLabelNow) registerAccount();
     ws.refreshActions?.();
+    loginWarn.update();
   });
 
   const applyRemoteSettings = (remote) => {
