@@ -6,11 +6,11 @@
 //
 // 週 K、月 K 把這根 K 棒期間每天的流量加總；另外可以開累積淨流量線、均線。
 
-import { registerNativeIndicator } from '@luxalgo/vela/plugin';
+import { registerNativeIndicator, registerRendererLayer } from '@luxalgo/vela/plugin';
 import symbolList from '../symbols.json';
 import { lastValues } from './indicators.js';
 import { UP, DOWN, fresh } from './colors.js';
-import { lineInputs, lineOf, fillInput } from './styleInputs.js';
+import { lineInputs, lineOf, fillInput, textInputs } from './styleInputs.js';
 
 export const ETF_TYPE = 'my.etfflow';
 
@@ -40,8 +40,8 @@ const G = '設定';
 const bool = (key, title, defval) => ({ key, title, type: 'bool', defval, group: G });
 const int = (key, title, defval) => ({ key, title, type: 'int', defval, min: 1, max: 500, step: 1, group: G });
 const schema = [
-  bool('showCum', '顯示累積淨流量線', false),
-  bool('showMa', '顯示均線', false),
+  bool('showCum', '顯示累積淨流量線', true),
+  bool('showMa', '顯示均線', true),
   int('maLength', '均線週期', 5),
   fillInput('inColor', '淨流入柱', UP),
   fillInput('outColor', '淨流出柱', DOWN),
@@ -49,6 +49,8 @@ const schema = [
   ...lineInputs('cum', '累積淨流量線', { color: '#f0b90b', width: 2 }),
   ...lineInputs('ma', '均線', { color: '#2962ff', width: 1 }),
   ...lineInputs('zero', '零軸線', { color: '#4a4f5c', width: 1 }),
+  { key: 'lastTag', title: '線尾顯示最新數字', type: 'bool', defval: true, group: '文字', tab: '樣式' },
+  ...textInputs('tagText', '線尾標籤文字', { color: '#ffffff', size: 11 }),
 ];
 
 const r1 = (v) => Math.round(v * 10) / 10; // 百萬美元取一位小數
@@ -127,6 +129,21 @@ registerNativeIndicator({
         series,
         priceLines: [{ id: `${ctx.id}-zero`, paneId: '', price: 0, color: zero.color, width: zero.width, lineStyle: zero.lineStyle }],
       });
+
+      // 線尾標籤：每條線最後一個有值的地方寫最新數字，底色跟線（柱子）同色（自己畫的圖層）
+      const lastOf = (vs) => { let i = vs.length - 1; while (i >= 0 && vs[i] == null) i--; return i; };
+      const tags = [];
+      if (inputs.lastTag !== false) {
+        const add = (vs, bg) => { const i = lastOf(vs); if (i >= 0) tags.push({ i, v: vs[i], bg }); };
+        add(flows, fresh(flows[lastOf(flows)] < 0 ? inputs.outColor : inputs.inColor, flows[lastOf(flows)] < 0 ? DOWN : UP));
+        if (inputs.showMa) add(ma, lineOf(inputs, 'ma', { color: '#2962ff' }).color);
+        if (inputs.showCum) add(cum, lineOf(inputs, 'cum', { color: '#f0b90b' }).color);
+      }
+      ctx.pushData?.(tags.length ? {
+        tags,
+        color: inputs.tagTextColor || '#ffffff',
+        size: Number(inputs.tagTextSize) || 11,
+      } : null);
     };
     return {
       start(c, i) {
@@ -138,9 +155,63 @@ registerNativeIndicator({
       onBars: run,
       onViewport() {},
       setInputs(i) { inputs = i; run(); },
-      suspend() { paused = true; },
+      suspend() { paused = true; ctx?.pushData?.(null); },
       resume() { paused = false; run(); },
-      stop() { if (ctx) lastValues.delete(ctx.id); ctx = null; },
+      stop() { if (ctx) { lastValues.delete(ctx.id); ctx.pushData?.(null); } ctx = null; },
+    };
+  },
+});
+
+const FONT = '-apple-system, BlinkMacSystemFont, Roboto, "Noto Sans TC", sans-serif';
+const fmt = (v) => `${v > 0 ? '+' : ''}${v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+registerRendererLayer({
+  id: ETF_TYPE,
+  placement: 'top',
+  create: () => {
+    let canvas = null;
+    return {
+      mount(c) { canvas = c; },
+      render({ data, coords, scale, bounds }) {
+        if (!canvas) return;
+        const g = canvas.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        if (!data) return;
+        const dpr = coords.dpr || 1;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const W = coords.width || canvas.width / dpr;
+        const top = bounds.top;
+        const bottom = bounds.top + bounds.height;
+        const H = data.size + 6;
+        g.save();
+        g.beginPath();
+        g.rect(0, top, W, bounds.height);
+        g.clip();
+        g.font = `bold ${data.size}px ${FONT}`;
+        g.textBaseline = 'middle';
+        g.textAlign = 'left';
+        // 先依數值位置排好，再往下推開避免標籤疊在一起
+        const items = data.tags.map((t) => {
+          const text = fmt(t.v);
+          return { ...t, text, w: g.measureText(text).width + 10, y: coords.priceToY(t.v, scale, bounds) - H / 2 };
+        }).sort((a, b) => a.y - b.y);
+        let prev = -Infinity;
+        for (const t of items) {
+          t.y = Math.min(bottom - H - 1, Math.max(top + 1, t.y, prev + H + 2));
+          prev = t.y;
+        }
+        for (const t of items) {
+          const x = Math.min(W - t.w - 4, coords.logicalToX(t.i) + 8);
+          if (x < -t.w) continue;
+          g.fillStyle = t.bg;
+          g.beginPath();
+          g.roundRect?.(x, t.y, t.w, H, 3) ?? g.rect(x, t.y, t.w, H);
+          g.fill();
+          g.fillStyle = data.color;
+          g.fillText(t.text, x + 5, t.y + H / 2 + 0.5);
+        }
+        g.restore();
+      },
     };
   },
 });
