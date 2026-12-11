@@ -17,6 +17,13 @@ const KEY = (sym) => `my-chart.ext.${sym}`;
 const quotes = new Map(); // 資料代號 → { baseT, o, h, l, c, time, session }
 let repaint = () => {};
 let refreshLegend = () => {};
+// 上一次畫的時候，漲跌色塊放得下 K 棒右邊嗎？改變時重畫一次，讓價格軸標籤跟著加／減第二行
+let fitsRight = false;
+const setFitsRight = (v) => {
+  if (v === fitsRight) return;
+  fitsRight = v;
+  setTimeout(() => repaint(), 0);
+};
 
 /** Worker 每次回傳時呼叫。ext 沒有（正規時段、台股…）就清掉。lastBar：最後一根正式日 K（{ t, c }） */
 export function setExtQuote(symbol, ext, lastBar) {
@@ -62,6 +69,15 @@ export function registerExtCandle(getChart, symbolOf) {
     } catch {
       return undefined;
     }
+  };
+  // 現價標籤第二行：延長時段價對正規收盤的漲跌%（清單只顯示收盤，2026-12-11）。
+  // K 棒右邊放得下時寫在 K 棒右邊，這裡就不寫。
+  globalThis.__mcLastSub = (scene) => {
+    if (fitsRight) return null;
+    const last = globalThis.__mcLastPrice(scene);
+    if (!last || !last.open) return null;
+    const chg = (last.close / last.open - 1) * 100;
+    return `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
   };
   registerRendererLayer({
     id: LAYER,
@@ -116,6 +132,27 @@ export function registerExtCandle(getChart, symbolOf) {
           g.setLineDash([]);
           // 旁邊不標「夜盤 369.83」：使用者不要（2026-12-10），時段和報價時間只寫在左上角圖例
           g.restore();
+          // K 棒右邊寫漲跌%（對正規收盤），實心色塊白字；右邊空間不夠就不畫，改寫在價格軸現價標籤的第二行（__mcLastSub）
+          const pct = (q.c / q.o - 1) * 100;
+          const t = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+          g.save();
+          g.globalAlpha = 1;
+          g.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          g.textBaseline = 'middle';
+          const w = g.measureText(t).width + 10;
+          const lx = x + bw / 2 + 6;
+          const yc = y(q.c);
+          const fits = lx + w <= coords.width - 4 && yc - 9 >= bounds.top && yc + 9 <= bounds.top + bounds.height;
+          if (fits) {
+            g.fillStyle = color;
+            g.beginPath();
+            g.roundRect(lx, yc - 9, w, 18, 3);
+            g.fill();
+            g.fillStyle = '#fff';
+            g.fillText(t, lx + 5, yc + 0.5);
+          }
+          g.restore();
+          setFitsRight(fits);
         },
       };
     },
