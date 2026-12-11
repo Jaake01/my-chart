@@ -20,6 +20,7 @@ import * as prefs from './prefs.js';
 import { registerFrvpBox } from './frvpBox.js';
 import { registerExtCandle, setExtQuote } from './extCandle.js';
 import { setupFavbar } from './favbar.js';
+import { setupIndbar } from './indbar.js';
 
 registerLocale(zhHant);
 // 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
@@ -142,13 +143,43 @@ registerIcon('mc-gear', svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.
 registerIcon('mc-trash', svg('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>'));
 registerIcon('mc-sync', svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>'));
 registerIcon('mc-user', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'));
+registerIcon('mc-ma', svg('<path d="M3 17c3-1 4-6 7-7s5 3 8 0 2-4 3-5"/><path d="M3 20c3-1 5-4 8-4s5 1 10-2"/>'));
+registerIcon('mc-volume', svg('<path d="M4 20h16"/><path d="M6 17v-4M10 17V8M14 17v-6M18 17V5" stroke-width="2.2"/>'));
+registerIcon('mc-margin', svg('<path d="M4 20h16"/><path d="M4 15l5-4 4 3 7-7"/><path d="M15 7h5v5"/>'));
+
+// 上方工具列的常用指標（見 indbar.js）：在「指標」選單按 ☆ 加進來，按一下加到圖上／拿掉，開著的會亮起來，按住可拖曳排序。
+const findInd = (c, type) => c.indicators().find((h) => h.nativeType === type);
+const indbar = setupIndbar({
+  chart: () => (typeof ws === 'undefined' ? null : ws.chart),
+  ws: () => ws,
+  toast: (m) => toast(m),
+  specs: {
+    [VWAP_COST_TYPE]: { icon: 'mc-vwapcost', label: '成本線：短期／中期／長期（成交量加權，Alt+K）', name: '成本線' },
+    [COST_TYPE]: { icon: 'mc-cost', label: 'BTC 持有者成本線：整體／短期／長期（Alt+C）', name: '持有者成本', applies: (s) => /BTC/i.test(s ?? ''), where: 'BTC' },
+    [LIQMAP_TYPE]: { icon: 'mc-liqmap', label: 'BTC 清算地圖（估計，Alt+M）', name: '清算地圖', applies: (s) => /BTC/i.test(s ?? ''), where: 'BTC' },
+    [FNG_TYPE]: { icon: 'mc-fng', label: '恐慌貪婪指數（副圖，Alt+G）', name: '恐慌貪婪指數', applies: fngApplies, where: '加密貨幣、標普500、0050／加權指數' },
+    [ETF_TYPE]: { icon: 'mc-etf', label: 'ETF 流量（現貨 ETF 淨流入／流出，副圖，Alt+E）', name: 'ETF 流量', applies: etfApplies, where: 'BTC、ETH、SOL' },
+    [MARGIN_TYPE]: { icon: 'mc-margin', label: '融資餘額（台股，副圖）', name: '融資餘額', applies: marginApplies, where: '台股' },
+    'my.ma': { icon: 'mc-ma', label: '均線 MA（20／60／120／240）', name: '均線' },
+    'my.volume': { icon: 'mc-volume', label: '成交量＋均量（副圖）', name: '成交量' },
+  },
+  // 還沒設定過：跟以前工具列上固定的五顆一樣
+  defaults: [VWAP_COST_TYPE, COST_TYPE, LIQMAP_TYPE, FNG_TYPE, ETF_TYPE],
+});
+const topAction = (d) => registerWidgetAction(indbar.noteAction(d)); // 有 active 的按鈕：開著時亮起來
+const toggleInd = (type, c = chart()) => indbar.toggle(type, c);
+const toggleCost = (c) => toggleInd(COST_TYPE, c);
+const toggleVwapCost = (c) => toggleInd(VWAP_COST_TYPE, c);
+const toggleLiqmap = (c) => toggleInd(LIQMAP_TYPE, c);
+const toggleFng = (c) => toggleInd(FNG_TYPE, c);
+const toggleEtf = (c) => toggleInd(ETF_TYPE, c);
 
 let syncBusy = false; // 手動同步中（工具列按鈕會讀，要在註冊按鈕前宣告）
 const TF_FAVS = ['1D', 'W', '1M'];
 const SNAP_NEXT = { off: 'weak', weak: 'strong', strong: 'off' };
 const SNAP_NAME = { off: '關閉', weak: '弱', strong: '強' };
 
-registerWidgetAction({
+topAction({
   id: 'mc.log',
   target: 'topbar',
   label: '對數刻度（Alt+L）',
@@ -163,7 +194,7 @@ registerWidgetAction({
     ctx.chart.renderer.set('logScale', next);
   },
 });
-registerWidgetAction({
+topAction({
   id: 'mc.magnet',
   target: 'topbar',
   label: '磁吸：關 → 弱 → 強（按住 Ctrl 暫時強磁吸）',
@@ -178,98 +209,7 @@ registerWidgetAction({
     ctx.toast(`磁吸：${SNAP_NAME[next]}`);
   },
 });
-// 疊在主圖、只有 BTC 有資料的指標：按一下加上，再按一下拿掉。細項在指標設定裡改。
-const findInd = (c, type) => c.indicators().find((h) => h.nativeType === type);
-const isBtcChart = (c = chart()) => /BTC/i.test(c?.market?.symbol ?? '');
-// 工具列建立時工作區還沒有圖表（ctx.chart 會丟錯），這時先當成不是 BTC
-const onBtc = (ctx) => { try { return isBtcChart(ctx.chart); } catch { return false; } };
-function toggleInd(type, name, c = chart()) {
-  const h = findInd(c, type);
-  if (h) h.remove();
-  else c.addNativeIndicator(type);
-}
-// 只有 BTC 有資料：其他代號按快捷鍵只跳提示（工具列按鈕在其他代號本來就不顯示）
-function toggleBtcInd(type, name, c = chart()) {
-  if (!isBtcChart(c) && !findInd(c, type)) { toast(`${name}只有 BTC 的資料，切到 BTC 再開`); return; }
-  toggleInd(type, name, c);
-}
-const toggleCost = (c) => toggleBtcInd(COST_TYPE, '持有者成本', c);
-// 成交量加權成本（短／中／長期）：所有代號都能用
-const toggleVwapCost = (c) => toggleInd(VWAP_COST_TYPE, '成本線', c);
-registerWidgetAction({
-  id: 'mc.vwapcost',
-  target: 'topbar',
-  label: '成本線：短期／中期／長期（成交量加權，Alt+K）',
-  icon: 'mc-vwapcost',
-  iconOnly: true,
-  align: 'left',
-  mobile: 'menu',
-  active: (ctx) => !!findInd(ctx.chart, VWAP_COST_TYPE),
-  run: (ctx) => toggleVwapCost(ctx.chart),
-});
-// 清算地圖：疊在 K 線圖右側、跟價格軸對齊（見 liqmap.js）
-const toggleLiqmap = (c) => toggleBtcInd(LIQMAP_TYPE, '清算地圖', c);
-registerWidgetAction({
-  id: 'mc.cost',
-  target: 'topbar',
-  label: 'BTC 持有者成本線：整體／短期／長期（Alt+C）',
-  icon: 'mc-cost',
-  iconOnly: true,
-  align: 'left',
-  mobile: 'menu',
-  when: onBtc,
-  active: (ctx) => !!findInd(ctx.chart, COST_TYPE),
-  run: (ctx) => toggleCost(ctx.chart),
-});
-registerWidgetAction({
-  id: 'mc.liqmap',
-  target: 'topbar',
-  label: 'BTC 清算地圖（估計，Alt+M）',
-  icon: 'mc-liqmap',
-  iconOnly: true,
-  align: 'left',
-  mobile: 'menu',
-  when: onBtc,
-  active: (ctx) => !!findInd(ctx.chart, LIQMAP_TYPE),
-  run: (ctx) => toggleLiqmap(ctx.chart),
-});
-// 恐慌貪婪指數（副圖）：只有加密貨幣、標普500、0050／加權指數有資料，其他代號不顯示這顆按鈕
-const onFng = (ctx) => { try { return fngApplies(ctx.chart.market?.symbol); } catch { return false; } };
-const toggleFng = (c = chart()) => {
-  if (!fngApplies(c.market?.symbol) && !findInd(c, FNG_TYPE)) { toast('恐慌貪婪指數只有加密貨幣、標普500、0050／加權指數的資料'); return; }
-  toggleInd(FNG_TYPE, '恐慌貪婪指數', c);
-};
-registerWidgetAction({
-  id: 'mc.fng',
-  target: 'topbar',
-  label: '恐慌貪婪指數（副圖，Alt+G）',
-  icon: 'mc-fng',
-  iconOnly: true,
-  align: 'left',
-  mobile: 'menu',
-  when: onFng,
-  active: (ctx) => !!findInd(ctx.chart, FNG_TYPE),
-  run: (ctx) => toggleFng(ctx.chart),
-});
-// ETF 流量（副圖）：只有 BTC、ETH、SOL 有資料，其他代號不顯示這顆按鈕
-const onEtf = (ctx) => { try { return etfApplies(ctx.chart.market?.symbol); } catch { return false; } };
-const toggleEtf = (c = chart()) => {
-  if (!etfApplies(c.market?.symbol) && !findInd(c, ETF_TYPE)) { toast('ETF 流量只有 BTC、ETH、SOL 的資料'); return; }
-  toggleInd(ETF_TYPE, 'ETF 流量', c);
-};
-registerWidgetAction({
-  id: 'mc.etf',
-  target: 'topbar',
-  label: 'ETF 流量（現貨 ETF 淨流入／流出，副圖，Alt+E）',
-  icon: 'mc-etf',
-  iconOnly: true,
-  align: 'left',
-  mobile: 'menu',
-  when: onEtf,
-  active: (ctx) => !!findInd(ctx.chart, ETF_TYPE),
-  run: (ctx) => toggleEtf(ctx.chart),
-});
-registerWidgetAction({
+topAction({
   id: 'mc.hide',
   target: 'topbar',
   label: '隱藏／顯示全部畫線',
@@ -294,7 +234,7 @@ registerWidgetAction({
   iconOnly: true,
   run: () => importJson(),
 });
-registerWidgetAction({
+topAction({
   id: 'mc.sync',
   target: 'topbar',
   label: '立即同步到雲端（Ctrl+S）。平常每次修改後 1 秒會自動上傳；亮起表示有還沒上傳的修改',
@@ -358,7 +298,7 @@ const ws = new VelaWorkspace('#chart', {
   upColor: UP, // 綠漲（src/colors.js）
   downColor: DOWN, // 紅跌
   topbar: {
-    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'mc.vwapcost', 'mc.cost', 'mc.liqmap', 'mc.fng', 'mc.etf', 'undo-redo'],
+    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'actions', 'undo-redo'], // actions：常用指標（indbar.js）
     right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.sync', 'mc.account'],
   },
 });
@@ -875,6 +815,7 @@ ws.chart.ready().then(async () => {
   try { chart().drawings.setToolShortcuts({ trendline: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', fibretracement: 'Alt+F', fixedrangevp: 'Alt+B' }); } catch {}
   setupVolumeProfileTool();
   // 常用工具列（可拖曳）：左側工具選單按 ☆ 的工具會出現在這裡
+  indbar.attach(); // 常用指標：開著的亮起來、拖曳排序、指標選單的 ☆
   setupFavbar({
     chart,
     onChange: (favs) => {
