@@ -16,6 +16,7 @@ import { startLiveSummary } from './binanceLive.js';
 import { watchStock } from './stockLive.js';
 import { registerWatchlist, refreshWatchlist, WATCHLIST_PANEL, migrateWatchlists, allSymbolsIn, isSection } from './watchlist.js';
 import * as store from './store.js';
+import { REF_LIST } from './presetLists.js';
 import * as prefs from './prefs.js';
 import { registerFrvpBox } from './frvpBox.js';
 import { registerExtCandle, setExtQuote } from './extCandle.js';
@@ -66,12 +67,37 @@ const ALL_SYMBOLS = SYMBOLS.map((s) => s.symbol);
 const LEGACY_KNOWN = ['BINANCE:BTCUSDT', '2330.TW']; // 還沒有 known 欄位時的 symbols.json 內容
 
 /** 把任何版本的設定整理成目前的格式，並把 symbols.json 新增的代號加進第一個清單 */
+// 參考清單（presetLists.js）裡的代號不加進第一個清單，而是放進「參考清單」對應的區段；
+// 使用者還沒有這個清單時（第一次看到這些代號）自動建立，之後刪掉清單或代號也不會再加回來。
+const REF_SYMBOLS = new Set(REF_LIST.groups.flatMap((g) => g.symbols));
+
+function addToRefList(watchlists, syms) {
+  const want = new Set(syms);
+  let list = watchlists.lists.find((l) => l.id === REF_LIST.id);
+  if (!list) {
+    list = { id: REF_LIST.id, name: REF_LIST.name, items: [] };
+    watchlists.lists.push(list);
+  }
+  REF_LIST.groups.forEach((g, i) => {
+    const todo = g.symbols.filter((x) => want.has(x));
+    if (!todo.length) return;
+    const at = list.items.findIndex((x) => isSection(x) && x.section === g.section);
+    if (at < 0) { list.items.push({ section: g.section, id: `ref-${i}` }, ...todo); return; }
+    let end = at + 1; // 插在這個區段的最後面（下一個區段之前）
+    while (end < list.items.length && !isSection(list.items[end])) end++;
+    list.items.splice(end, 0, ...todo);
+  });
+}
+
 function normalizeSettings(s) {
-  const watchlists = structuredClone(migrateWatchlists(s?.watchlists, s?.watchlist ?? ALL_SYMBOLS));
+  const fresh = !s?.watchlists && !s?.watchlist; // 全新使用者：第一個清單不放參考清單的代號
+  const watchlists = structuredClone(migrateWatchlists(s?.watchlists, s?.watchlist ?? ALL_SYMBOLS.filter((x) => !(fresh && REF_SYMBOLS.has(x)))));
   const known = new Set(s?.known ?? LEGACY_KNOWN);
   const inLists = new Set(allSymbolsIn(watchlists));
   const added = ALL_SYMBOLS.filter((x) => !known.has(x) && !inLists.has(x));
-  watchlists.lists[0].items.push(...added);
+  watchlists.lists[0].items.push(...added.filter((x) => !REF_SYMBOLS.has(x)));
+  const refAdded = added.filter((x) => REF_SYMBOLS.has(x));
+  if (refAdded.length) addToRefList(watchlists, refAdded);
   return { next: { watchlists, workspace: s?.workspace ?? null, known: ALL_SYMBOLS, favTools: Array.isArray(s?.favTools) ? s.favTools : null, prefs: s?.prefs ?? null }, added: added.length > 0 };
 }
 
