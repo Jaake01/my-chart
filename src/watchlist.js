@@ -104,6 +104,18 @@ const CSS = `
 
 const MARKET_NAME = { crypto: '加密貨幣', us: '美股', tw: '台股', index: '指數', twindex: '指數', fx: '匯率', macro: '總經' };
 
+/**
+ * 新分頁開 Google 新聞（繁體中文、台灣版）搜尋這個標的。
+ * 有中文名就用中文名搜（比特幣、台積電、輝達），中文新聞比較多；
+ * 沒有中文名的：加密貨幣用英文名（Solana），股票加上「股價」，免得搜到不相干的同名新聞（Meta 股價）。
+ */
+function newsUrl(info, sym) {
+  const name = info?.name ?? '';
+  const ticker = info?.ticker ?? String(sym ?? '').split(':').pop();
+  const q = /[\u4e00-\u9fff]/.test(name) ? name : info?.market === 'crypto' ? name || ticker : `${name || ticker} 股價`;
+  return `https://news.google.com/search?q=${encodeURIComponent(q)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`;
+}
+
 const fmtPrice = (v) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: v >= 1 ? 2 : 6 });
 
@@ -312,6 +324,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
         openMenu(e.clientX, e.clientY, [
           { header: `${info?.ticker ?? sym}　${info?.name ?? ''}` },
           { label: '在圖表上開啟', run: () => ctx.setSymbol(info.ticker) },
+          { label: '看新聞（新分頁）', run: () => window.open(newsUrl(info, sym), '_blank', 'noopener') },
           'sep',
           { header: '加入／移出清單' },
           ...st.lists.map((l) => ({ label: l.name, checked: l.items.includes(sym), run: () => toggleSymbol(l.id, sym) })),
