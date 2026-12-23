@@ -291,7 +291,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
       function autoGroup() {
         const st = clone();
         const l = activeOf(st);
-        if (!confirm(`把「${l.name}」裡還沒分區段的代號，依類別（加密貨幣、半導體、電力與工業…）分進區段？\n你自己分好的區段和順序不會動。`)) return;
+        if (!confirm(`把「${l.name}」裡還沒分區段的代號，依類別（加密貨幣、半導體、電力與工業…）分進區段？\n你自己取過名字的區段不會動；標題還是「新區段」的會拆掉重分。`)) return;
         l.items = groupByCategory(l.items, uid);
         commit(st);
       }
