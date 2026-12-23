@@ -13,6 +13,7 @@ import { registerSidePanel, registerIcon } from '@luxalgo/vela/plugin';
 import { UP, DOWN } from './indicators.js';
 import { SES_ICON } from './extCandle.js';
 import { iconUrl } from './symbolIcon.js';
+import { groupByCategory } from './categories.js';
 
 registerIcon(
   'mc-list',
@@ -287,6 +288,13 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
         else l.items.splice(beforeIndex, 0, sec);
         commit(st);
       }
+      function autoGroup() {
+        const st = clone();
+        const l = activeOf(st);
+        if (!confirm(`把「${l.name}」裡還沒分區段的代號，依類別（加密貨幣、半導體、電力與工業…）分進區段？\n你自己分好的區段和順序不會動。`)) return;
+        l.items = groupByCategory(l.items, uid);
+        commit(st);
+      }
       function toggleSymbol(listId, sym) {
         const st = clone();
         const l = st.lists.find((x) => x.id === listId);
@@ -312,6 +320,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           { label: '複製這個清單…', run: () => newList(activeOf(getState())) },
           { label: '重新命名…', run: renameList },
           { label: '新增區段（分類標題）…', run: () => addSection() },
+          { label: '依類別自動分類…', run: autoGroup },
           'sep',
           { label: '刪除這個清單', danger: true, run: deleteList },
         ]);
