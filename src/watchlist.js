@@ -101,12 +101,11 @@ const CSS = `
 .mc-wl-row:hover .mc-wl-del{display:grid}
 .mc-wl-del:hover{background:#434651;color:#fff}
 @media (hover:none){.mc-wl-del{display:none!important}}
-.mc-wl-sec{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;margin-top:4px;color:#d1d4dc;font-size:11px;font-weight:600;letter-spacing:.04em;cursor:pointer;user-select:none;border-top:1px solid #2a2e39}
-.mc-wl-sec:first-child{margin-top:0;border-top:0}
-.mc-wl-sec:hover{color:#d1d4dc}
+.mc-wl-sec{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;margin-top:6px;color:#fff;background:#2a2e39;font-size:13px;font-weight:600;letter-spacing:.04em;cursor:pointer;user-select:none}
+.mc-wl-sec:first-child{margin-top:0}
+.mc-wl-sec:hover{background:#323745}
 .mc-wl-sec i{font-style:normal;display:inline-block;width:10px;transition:transform .15s}
 .mc-wl-sec.closed i{transform:rotate(-90deg)}
-.mc-wl-sec em{font-style:normal;color:#d1d4dc;font-weight:400;margin-left:auto}
 .mc-wl-drag{opacity:.4}
 .mc-wl-over-top{box-shadow:inset 0 2px 0 #2962ff}
 .mc-wl-over-bottom{box-shadow:inset 0 -2px 0 #2962ff}
@@ -596,11 +595,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
             i.textContent = '▾';
             const t = document.createElement('span');
             t.textContent = it.section;
-            const cnt = document.createElement('em');
-            let n = 0;
-            for (let k = index + 1; k < items.length && !isSection(items[k]); k++) n++;
-            cnt.textContent = n;
-            sec.append(i, t, cnt);
+            sec.append(i, t);
             sec.title = '點一下收合／展開，右鍵重新命名或刪除，可拖曳';
             sec.onclick = () => {
               const s2 = clone();
