@@ -3,7 +3,7 @@
 // - 可以有多個清單：上方清單名稱 ▾ 切換、新增、重新命名、複製、刪除
 // - 清單裡可以插入「區段」當分類標題（例如「加密貨幣」「AI 概念」），點標題收合
 // - 每列：圖示、代號、最新價、漲跌%（中文名在滑鼠提示裡）；列高比較矮，一次看得到比較多檔
-// - 拖曳排序（代號和區段都可以拖）；滑過去按 ✕ 移除；右鍵有更多功能
+// - 按住左鍵拖曳排序：代號可以在組內、跨組移動；拖區段標題整組一起搬；滑過去按 ✕ 移除；右鍵有更多功能
 // - 右上「＋」搜尋 symbols.json 裡的代號加入
 //
 // 資料格式（存在使用者設定 watchlists 欄位，跟畫線一樣會同步到雲端）：
@@ -13,6 +13,7 @@ import { registerSidePanel, registerIcon } from '@luxalgo/vela/plugin';
 import { UP, DOWN } from './indicators.js';
 import { SES_ICON } from './extCandle.js';
 import { iconUrl } from './symbolIcon.js';
+import { groupByCategory } from './categories.js';
 
 registerIcon(
   'mc-list',
@@ -28,6 +29,34 @@ export function refreshWatchlist() { for (const f of refreshers) f(); }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 export const isSection = (it) => typeof it === 'object' && it !== null && 'section' in it;
+
+/**
+ * 拖曳：把 items[from] 移到「原本的第 to 個位置之前」。
+ * 拖的是區段標題時，整組（標題＋底下的代號，收合中的也算）一起搬，
+ * 而且只能放在兩組之間：放到別組中間會自動對齊到那組的後面（放在標題上半部就是那組前面）。
+ * 沒有變化就回傳 null。
+ */
+/** 整組只能放在兩組之間：落在某組中間就對齊到那組的結尾（下一個區段標題之前） */
+export function snapGroupTarget(items, to) {
+  while (to < items.length && !isSection(items[to])) to++;
+  return to;
+}
+
+export function moveItem(items, from, to) {
+  let end = from + 1;
+  if (isSection(items[from])) {
+    while (end < items.length && !isSection(items[end])) end++;
+    if (to > from && to <= end) return null; // 放回自己這組裡
+    to = snapGroupTarget(items, to);
+    if (to === from) return null;
+  }
+  if (to >= from && to <= end) return null;
+  const block = items.slice(from, end);
+  const rest = [...items.slice(0, from), ...items.slice(end)];
+  const at = to > from ? to - block.length : to;
+  rest.splice(at, 0, ...block);
+  return rest;
+}
 
 /** 舊格式（單一清單的代號陣列）→ 新格式 */
 export function migrateWatchlists(state, legacyList) {
@@ -287,6 +316,13 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
         else l.items.splice(beforeIndex, 0, sec);
         commit(st);
       }
+      function autoGroup() {
+        const st = clone();
+        const l = activeOf(st);
+        if (!confirm(`把「${l.name}」裡還沒分區段的代號，依類別（加密貨幣、半導體、電力與工業…）分進區段？\n你自己取過名字的區段不會動；標題還是「新區段」的會拆掉重分。`)) return;
+        l.items = groupByCategory(l.items, uid);
+        commit(st);
+      }
       function toggleSymbol(listId, sym) {
         const st = clone();
         const l = st.lists.find((x) => x.id === listId);
@@ -312,6 +348,7 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           { label: '複製這個清單…', run: () => newList(activeOf(getState())) },
           { label: '重新命名…', run: renameList },
           { label: '新增區段（分類標題）…', run: () => addSection() },
+          { label: '依類別自動分類…', run: autoGroup },
           'sep',
           { label: '刪除這個清單', danger: true, run: deleteList },
         ]);
@@ -382,7 +419,15 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           e.preventDefault();
           clearOver();
           const r = el.getBoundingClientRect();
-          el.classList.add(e.clientY < r.top + r.height / 2 ? 'mc-wl-over-top' : 'mc-wl-over-bottom');
+          const top = e.clientY < r.top + r.height / 2;
+          const items = activeOf(getState()).items;
+          if (!isSection(items[dragFrom])) { el.classList.add(top ? 'mc-wl-over-top' : 'mc-wl-over-bottom'); return; }
+          // 拖整組：提示線畫在真正會放下的位置（兩組之間）
+          const to = snapGroupTarget(items, top ? index : index + 1);
+          const els = [...root.querySelectorAll('[data-index]')];
+          const at = els.find((x) => Number(x.dataset.index) >= to);
+          if (at) at.classList.add('mc-wl-over-top');
+          else els.at(-1)?.classList.add('mc-wl-over-bottom');
         });
         el.addEventListener('drop', (e) => {
           if (dragFrom == null) return;
@@ -391,12 +436,11 @@ export function registerWatchlist({ symbols, getState, setState, loadSummary, on
           let to = e.clientY < r.top + r.height / 2 ? index : index + 1;
           const from = dragFrom;
           clearOver();
-          if (to === from || to === from + 1) return;
           const st = clone();
-          const items = activeOf(st).items;
-          const [moved] = items.splice(from, 1);
-          if (to > from) to--;
-          items.splice(to, 0, moved);
+          const l = activeOf(st);
+          const next = moveItem(l.items, from, to);
+          if (!next) return;
+          l.items = next;
           commit(st);
         });
       }
