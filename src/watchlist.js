@@ -101,9 +101,9 @@ const CSS = `
 .mc-wl-row:hover .mc-wl-del{display:grid}
 .mc-wl-del:hover{background:#434651;color:#fff}
 @media (hover:none){.mc-wl-del{display:none!important}}
-.mc-wl-sec{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 7px;margin-top:4px;color:#fff;background:#1e222d;border-left:3px solid #2962ff;font-size:13px;font-weight:600;letter-spacing:.04em;cursor:pointer;user-select:none;border-top:1px solid #2a2e39}
-.mc-wl-sec:first-child{margin-top:0;border-top:0}
-.mc-wl-sec:hover{background:#262b38}
+.mc-wl-sec{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;margin-top:6px;color:#fff;background:#2a2e39;font-size:13px;font-weight:600;letter-spacing:.04em;cursor:pointer;user-select:none}
+.mc-wl-sec:first-child{margin-top:0}
+.mc-wl-sec:hover{background:#323745}
 .mc-wl-sec i{font-style:normal;display:inline-block;width:10px;transition:transform .15s}
 .mc-wl-sec.closed i{transform:rotate(-90deg)}
 .mc-wl-drag{opacity:.4}
