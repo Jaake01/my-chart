@@ -50,8 +50,9 @@ const STYLE = `
 /**
  * specs：type → { icon?, label?（工具列提示文字）, name?（提示訊息用）, applies?(symbol), where?（applies 不成立時的說明） }
  * defaults：還沒設定過時的常用指標（照順序）
+ * addOnce：後來才加進 defaults、要幫舊設定補一次的按鈕（放最前面）；補過後使用者自己移除就不再加回來
  */
-export function setupIndbar({ chart, ws, toast, specs, defaults }) {
+export function setupIndbar({ chart, ws, toast, specs, defaults, addOnce = [] }) {
   if (!document.querySelector('#mc-indbar-css')) {
     const st = document.createElement('style');
     st.id = 'mc-indbar-css';
@@ -90,8 +91,20 @@ export function setupIndbar({ chart, ws, toast, specs, defaults }) {
   }
 
   // ---------------------------------------------------------------- 常用清單
-  let favs = prefs.get('indFavs', null) ?? [...defaults];
-  const save = () => prefs.set('indFavs', favs);
+  // 舊設定沒有 addOnce 的按鈕：載入時補在最前面（不在載入時存檔，免得蓋掉雲端較新的設定），
+  // 之後真的改常用清單時，連同「已補過」一起存，使用者再移除就照存檔的。
+  const withAdded = (list) => {
+    const done = prefs.get('indFavsAdded', []);
+    const add = addOnce.filter((t) => !done.includes(t) && !list.includes(t));
+    return add.length ? [...add, ...list] : list;
+  };
+  const fromPrefs = (v) => (Array.isArray(v) ? withAdded(v) : [...defaults]);
+  let favs = fromPrefs(prefs.get('indFavs', null));
+  const save = () => {
+    const done = prefs.get('indFavsAdded', []);
+    if (addOnce.some((t) => !done.includes(t))) prefs.set('indFavsAdded', [...new Set([...done, ...addOnce])]);
+    prefs.set('indFavs', favs);
+  };
   const isFav = (type) => favs.includes(type);
 
   const disposers = new Map(); // type → 取消註冊
@@ -138,7 +151,7 @@ export function setupIndbar({ chart, ws, toast, specs, defaults }) {
     if (on) toast(here ? `已把「${nameOf(type)}」加到上方工具列` : `已把「${nameOf(type)}」加到上方工具列（只有${sp.where}會顯示）`);
     else toast(`已從上方工具列移除「${nameOf(type)}」`);
   }
-  prefs.onChange('indFavs', (v) => { favs = Array.isArray(v) ? v : [...defaults]; register(); ws().refreshActions?.(); picker.sync(); });
+  prefs.onChange('indFavs', (v) => { favs = fromPrefs(v); register(); ws().refreshActions?.(); picker.sync(); });
 
   // ---------------------------------------------------------------- 工具列：亮起來、文字按鈕、拖曳排序、右鍵
   const actions = new Map(); // id → desc（全部有 active 的上方按鈕，main.js 也登記進來）
