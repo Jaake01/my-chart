@@ -124,7 +124,8 @@ function stripState(state) {
   if (!state) return state;
   // mcLook：已經套過一次預設外觀，之後使用者自己改的背景、格線顏色就照存檔的
   // mcBase：已經套過一次「預設只有 K 線＋成交量」，之後使用者自己加的 RSI、MACD、改的圖表類型就照存檔的
-  return { ...state, mcLook: 1, mcBase: 1, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
+  // mcCost：已經幫舊存檔補過一次成本線（成交量加權），之後使用者自己拿掉就照存檔的
+  return { ...state, mcLook: 1, mcBase: 1, mcCost: 1, charts: (state.charts ?? []).map(({ drawings, ...c }) => c) };
 }
 
 // ---------------------------------------------------------------- 即時報價
@@ -639,8 +640,22 @@ function toBaseLayout(state) {
   };
 }
 
+// 成本線（成交量加權，短／中／長期）每一檔都能算，預設就開著。舊存檔（沒有 mcCost）只補這一次，之後拿掉就不再加回來。
+function withCostLine(state) {
+  if (!state?.charts || state.mcCost) return state;
+  return {
+    ...state,
+    mcCost: 1,
+    charts: state.charts.map((c) => {
+      const natives = c.indicators?.natives ?? [];
+      if (natives.some((n) => typeOfNative(n) === VWAP_COST_TYPE)) return c;
+      return { ...c, indicators: { ...c.indicators, natives: [...natives, VWAP_COST_TYPE] } };
+    }),
+  };
+}
+
 function migrateWorkspace(state) {
-  state = toBaseLayout(state);
+  state = withCostLine(toBaseLayout(state));
   if (!state?.charts) return state;
   return {
     ...state,
@@ -659,7 +674,7 @@ function applyWorkspace(state) {
   state = migrateWorkspace(state);
   applying++;
   try {
-    const { mcLook, mcBase, ...st } = state;
+    const { mcLook, mcBase, mcCost, ...st } = state;
     ws.applyState(st);
     // 舊存檔（沒有 mcLook）的外觀設定不算數，先套一次 LOOK；之後使用者在設定裡改的顏色會存下來，不再蓋掉
     applyLook(!mcLook);
@@ -707,9 +722,11 @@ function restorePanes() {
 }
 
 function addDefaultIndicators() {
-  // 預設：K 線＋ Vela 內建成交量（疊在主圖底部，沒有副圖）。RSI、MACD、MA、自訂成交量（含均量）等從指標選單自己加。
+  // 預設：K 線＋ Vela 內建成交量（疊在主圖底部，沒有副圖）＋成本線（成交量加權，短／中／長期）。
+  // RSI、MACD、MA、自訂成交量（含均量）等從指標選單自己加。
   try { chart().renderer.set('priceStyle', 'candles'); } catch {}
   chart().addNativeIndicator('volume');
+  chart().addNativeIndicator(VWAP_COST_TYPE);
 }
 
 // ---------------------------------------------------------------- 匯出 / 匯入 / 登入
