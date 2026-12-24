@@ -9,6 +9,6 @@ export const REF_LIST = {
     { section: '科技硬體與網通', symbols: ['AAPL', 'DELL', 'HPE', 'HPQ', 'IBM', 'CRWV', 'ANET', 'CSCO', 'CIEN', 'COHR', 'LITE', 'GLW', 'APH', 'MSI', '2345.TW', '3017.TW', '3324.TWO', '2301.TW'] },
     { section: '軟體與網路平台', symbols: ['ADBE', 'CRM', 'NOW', 'INTU', 'ADSK', 'WDAY', 'PANW', 'FTNT', 'NFLX', 'BKNG', 'EBAY', 'PINS', 'UBER', 'ABNB', 'EXPE'] },
     { section: '金融', symbols: ['COIN', 'HOOD', 'BRK-B'] },
-    { section: '電力與工業', symbols: ['GEV', 'EMR', 'HUBB', 'AME', 'PH', 'NVT', 'JCI', 'PWR', 'VST', 'NEE', 'DUK', 'SO', 'AEP', 'EXC', 'D', 'NRG', 'SRE', 'XEL', 'ED', 'GE', 'CAT', 'BA', 'XOM'] },
+    { section: '電力與工業', symbols: ['GEV', 'EMR', 'HUBB', 'AME', 'PH', 'NVT', 'JCI', 'PWR', 'VST', 'NEE', 'DUK', 'SO', 'AEP', 'EXC', 'D', 'NRG', 'SRE', 'XEL', 'ED', 'GE', 'CAT', 'BA', 'SPCX', 'XOM'] },
   ],
 };

@@ -21,7 +21,7 @@ export const CATEGORIES = [
   { section: '金融', symbols: ['BRK-B'] },
   {
     section: '電力與工業',
-    symbols: ['VRT', 'ETN', 'CEG', 'ROK', 'GEV', 'EMR', 'HUBB', 'AME', 'PH', 'NVT', 'JCI', 'PWR', 'VST', 'NEE', 'DUK', 'SO', 'AEP', 'EXC', 'D', 'NRG', 'SRE', 'XEL', 'ED', 'GE', 'CAT', 'BA', 'XOM'],
+    symbols: ['VRT', 'ETN', 'CEG', 'ROK', 'GEV', 'EMR', 'HUBB', 'AME', 'PH', 'NVT', 'JCI', 'PWR', 'VST', 'NEE', 'DUK', 'SO', 'AEP', 'EXC', 'D', 'NRG', 'SRE', 'XEL', 'ED', 'GE', 'CAT', 'BA', 'SPCX', 'XOM'],
   },
   // 台股放一起（使用者習慣這樣看），不拆進半導體、電力
   { section: '台股', symbols: ['^TWII', '0050.TW', '0056.TW', '2330.TW', '2308.TW', '2454.TW', '3711.TW', '2345.TW', '3017.TW', '3324.TWO', '2301.TW'] },
