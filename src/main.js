@@ -192,6 +192,8 @@ const indbar = setupIndbar({
   },
   // 還沒設定過：跟以前工具列上固定的五顆一樣
   defaults: [VWAP_COST_TYPE, COST_TYPE, LIQMAP_TYPE, FNG_TYPE, ETF_TYPE],
+  // 成本線按鈕每一檔都要固定在上方工具列（線本身預設不開）；舊設定裡沒有的補一次
+  addOnce: [VWAP_COST_TYPE],
 });
 const topAction = (d) => registerWidgetAction(indbar.noteAction(d)); // 有 active 的按鈕：開著時亮起來
 const toggleInd = (type, c = chart()) => indbar.toggle(type, c);
