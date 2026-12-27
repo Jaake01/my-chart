@@ -3,3 +3,12 @@
 name = "my-chart-live"
 main = "stock-live.js"
 compatibility_date = "2026-11-01"
+
+# 價格警示推播（README「價格警示推播」）：要用時把下面幾行的 # 拿掉，
+# id 換成 `npx wrangler kv namespace create ALERTS` 印出來的那串。推播金鑰 Worker 會自己產生。
+# [[kv_namespaces]]
+# binding = "ALERTS"
+# id = "<KV 命名空間 id>"
+#
+# [triggers]
+# crons = ["* * * * *"]

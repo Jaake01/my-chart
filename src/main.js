@@ -2,6 +2,7 @@ import { UP, DOWN } from './colors.js';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerLocale, registerWidgetAction, registerWidgetAttachment, registerIcon } from '@luxalgo/vela/plugin';
 import zhHant from '@luxalgo/vela/locales/zh-Hant';
+import zhHantFix from './localeFix.js';
 import { lastValues, COST_TYPE, VWAP_COST_TYPE } from './indicators.js';
 import { LIQMAP_TYPE, setupLiqmapBar } from './liqmap.js';
 import { MARGIN_TYPE, marginApplies } from './margin.js';
@@ -23,8 +24,15 @@ import { registerExtCandle, setExtQuote } from './extCandle.js';
 import { setupFavbar } from './favbar.js';
 import { setupIndbar } from './indbar.js';
 import { setupLoginWarn } from './loginWarn.js';
+import { openPopover, row, sep, confirmDialog } from './popover.js';
+import * as alerts from './alerts.js';
+import { setupReplay } from './replay.js';
+import { setupTitle } from './title.js';
 
 registerLocale(zhHant);
+registerLocale(zhHantFix); // Vela 翻譯缺的字（localeFix.js）
+// 圖例「BTCUSDT · LOCAL · 1D」的 LOCAL 是資料來源的內部名稱，不顯示（vite.config.js 的 vela-hide-venue）
+globalThis.__mcVenue = (p) => (String(p ?? '').toLowerCase() === 'local' ? '' : p);
 // 選取標記（指標線上、K 線上的藍色小圓圈）：要在建立 workspace 之前裝好
 installSelectionMarks(() => (typeof ws === 'undefined' ? null : ws.chart));
 
@@ -133,8 +141,13 @@ const live = {};
 const liveListeners = new Set();
 const publishLive = (sym, v) => {
   live[sym] = v;
+  alerts.onPrice(sym, v.c); // 價格警示（alerts.js）
   for (const f of liveListeners) f(sym, v);
 };
+// 最後收盤（還沒收到即時價時，價格警示、分頁標題用）
+let summary = {};
+fetch('./data/_summary.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).then((s) => { summary = s; }).catch(() => {});
+const lastQuote = (sym) => live[sym] ?? summary[sym] ?? null;
 startLiveSummary(SYMBOLS.filter((s) => s.source === 'binance').map((s) => s.symbol), publishLive);
 for (const s of SYMBOLS.filter((x) => x.source === 'yahoo')) {
   watchStock(s.symbol, ({ bars, ext }) => {
@@ -164,11 +177,10 @@ registerIcon('mc-fng', svg('<path d="M3.5 17a8.5 8.5 0 0 1 17 0"/><path d="M12 1
 registerIcon('mc-etf', svg('<path d="M4 20h16"/><path d="M7 12v-5M12 12V4M17 12v-3" stroke-width="2.4"/><path d="M7 14v3M17 14v4" opacity=".55" stroke-width="2.4"/>'));
 registerIcon('mc-liqmap', svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h6v3H3zM9 13h7v3H9zM14 6h7v3h-7z" fill="currentColor" stroke="none" opacity=".7"/>'));
 registerIcon('mc-eye', svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20 20 4"/>'));
-registerIcon('mc-export', svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'));
-registerIcon('mc-import', svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'));
 registerIcon('mc-gear', svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'));
 registerIcon('mc-trash', svg('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>'));
-registerIcon('mc-sync', svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>'));
+registerIcon('mc-bell', svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'));
+registerIcon('mc-replay', svg('<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M10.5 9v6l4.5-3z" fill="currentColor"/>'));
 registerIcon('mc-user', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'));
 registerIcon('mc-ma', svg('<path d="M3 17c3-1 4-6 7-7s5 3 8 0 2-4 3-5"/><path d="M3 20c3-1 5-4 8-4s5 1 10-2"/>'));
 registerIcon('mc-volume', svg('<path d="M4 20h16"/><path d="M6 17v-4M10 17V8M14 17v-6M18 17V5" stroke-width="2.2"/>'));
@@ -238,6 +250,44 @@ topAction({
     ctx.toast(`磁吸：${SNAP_NAME[next]}`);
   },
 });
+let replay = null; // setupReplay（圖表建好後才有）
+topAction({
+  id: 'mc.alerts',
+  target: 'topbar',
+  label: '價格警示（Alt+A 在十字線所在價位新增；圖上按右鍵也可以）',
+  icon: 'mc-bell',
+  iconOnly: true,
+  active: () => alerts.countFor(symbolOf(chart()?.market?.symbol)) > 0,
+  run: () => alerts.openMenu(),
+});
+topAction({
+  id: 'mc.replay',
+  target: 'topbar',
+  label: 'K 線回放：倒回過去一根一根看（Alt+Shift+R）',
+  icon: 'mc-replay',
+  iconOnly: true,
+  active: () => !!replay?.active(),
+  run: () => replay?.toggle(),
+});
+// 圖上按右鍵：在滑鼠所在的價位新增警示、從這根 K 棒開始回放
+registerWidgetAction({
+  id: 'mc.ctx.alert',
+  target: 'context:body',
+  label: '在這個價位新增價格警示',
+  icon: 'mc-bell',
+  order: 500,
+  when: (ctx) => ctx.pointer?.paneKind === 'price' && Number.isFinite(ctx.pointer?.price),
+  run: (ctx) => alerts.addAlert(symbolOf(chart().market?.symbol), +ctx.pointer.price.toPrecision(8)),
+});
+registerWidgetAction({
+  id: 'mc.ctx.replay',
+  target: 'context:body',
+  label: '從這根 K 棒開始回放',
+  icon: 'mc-replay',
+  order: 501,
+  when: (ctx) => ctx.pointer?.time != null,
+  run: (ctx) => replay?.startAt(ctx.pointer.time),
+});
 topAction({
   id: 'mc.hide',
   target: 'topbar',
@@ -247,35 +297,10 @@ topAction({
   active: () => !!hiddenByToggle,
   run: () => setAllHidden(!hiddenByToggle),
 });
-registerWidgetAction({
-  id: 'mc.export',
-  target: 'topbar',
-  label: '匯出 JSON 備份（所有代號的畫線＋設定）',
-  icon: 'mc-export',
-  iconOnly: true,
-  run: () => exportJson(),
-});
-registerWidgetAction({
-  id: 'mc.import',
-  target: 'topbar',
-  label: '匯入 JSON 備份',
-  icon: 'mc-import',
-  iconOnly: true,
-  run: () => importJson(),
-});
-topAction({
-  id: 'mc.sync',
-  target: 'topbar',
-  label: '立即同步到雲端（Ctrl+S）。平常每次修改後 1 秒會自動上傳；亮起表示有還沒上傳的修改',
-  icon: 'mc-sync',
-  iconOnly: true,
-  active: () => syncBusy || store.pendingCount() > 0,
-  run: () => syncNow(),
-});
 // 沒登入時提示文字改成說明後果（配合人像按鈕的驚嘆號，見 loginWarn.js）
 const accountLabel = () => (store.status.enabled && store.status.authKnown && !store.status.user
   ? '還沒登入 Google：清單、畫線只存在這台電腦，其他電腦看不到。按這裡登入'
-  : '登入／登出 Google（同步畫線與設定）');
+  : '帳號與資料：同步、備份、登入／登出');
 let accountLabelNow = null;
 const registerAccount = () => { accountLabelNow = accountLabel(); registerWidgetAction({
   id: 'mc.account',
@@ -283,8 +308,8 @@ const registerAccount = () => { accountLabelNow = accountLabel(); registerWidget
   label: accountLabelNow,
   icon: 'mc-user',
   iconOnly: true,
-  active: () => !!store.status.user,
-  run: () => account(),
+  active: () => syncBusy || store.pendingCount() > 0,
+  run: () => accountMenu(),
 }); };
 registerAccount();
 
@@ -333,8 +358,8 @@ const ws = new VelaWorkspace('#chart', {
   upColor: UP, // 綠漲（src/colors.js）
   downColor: DOWN, // 紅跌
   topbar: {
-    left: ['symbol', 'timeframes', 'mc.log', 'mc.magnet', 'indicators', 'actions', 'undo-redo'], // actions：常用指標（indbar.js）
-    right: ['mc.hide', 'mc.export', 'mc.import', 'panels', 'screenshot', 'fullscreen', 'mc.sync', 'mc.account'],
+    left: ['symbol', 'compare', 'timeframes', 'style', 'mc.log', 'mc.magnet', 'indicators', 'actions', 'undo-redo'], // actions：常用指標（indbar.js）
+    right: ['mc.alerts', 'mc.replay', 'mc.hide', 'panels', 'screenshot', 'fullscreen', 'mc.account'],
   },
 });
 window.ws = ws; // 方便在 DevTools 除錯
@@ -510,6 +535,14 @@ function formatPrice(v, ctx) {
   return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
+/** 依市場決定小數位（價格警示、分頁標題用；圖上的價格軸用上面的 formatPrice） */
+function fmtPriceFor(v, market) {
+  if (!Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  const d = market === 'tw' ? twDecimals(v) : market === 'fx' ? 3 : a >= 1000 ? 2 : a >= 1 ? 2 : 4;
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
 // 成交量用「萬 / 億」顯示，數字比較短
 function compactZh(v) {
   const a = Math.abs(v);
@@ -540,6 +573,14 @@ ws.keymap.register({ id: 'mc.fng', keys: 'alt+g', label: '恐慌貪婪指數', c
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); syncNow(); }
 });
+// Alt+A：跟 TradingView 一樣在十字線所在的價位新增警示（Vela 記在 cell 的 lastCrossPrice，Alt+H 水平線也是用它）；滑鼠不在圖上就用現價
+ws.keymap.register({ id: 'mc.alert', keys: 'alt+a', label: '在十字線價位新增價格警示', category: '工具', run: () => {
+  const sym = symbolOf(chart().market?.symbol);
+  const cross = ws.active?.lastCrossPrice;
+  const p = Number.isFinite(cross) ? +cross.toPrecision(8) : lastQuote(sym)?.c;
+  if (p) alerts.addAlert(sym, p); else alerts.openMenu();
+} });
+ws.keymap.register({ id: 'mc.replay', keys: 'alt+shift+r', label: 'K 線回放', category: '工具', run: () => replay?.toggle() });
 ws.keymap.register({ id: 'mc.liqmap', keys: 'alt+m', label: 'BTC 清算地圖', category: '指標', run: () => toggleLiqmap() });
 ws.keymap.register({
   id: 'drawings.fib',
@@ -738,7 +779,8 @@ function importJson() {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      if (!confirm('匯入會覆蓋檔案裡那些代號目前的畫線和設定，確定嗎？')) return;
+      const ok = await confirmDialog({ title: '匯入備份', message: `匯入「${file.name}」會覆蓋檔案裡那些代號目前的畫線和設定。`, ok: '匯入' });
+      if (!ok) return;
       const n = store.importAll(data);
       settings = normalizeSettings({ ...settings, ...(store.loadSettingsLocal() ?? {}) }).next;
       if (settings.workspace) applyWorkspace(settings.workspace);
@@ -773,29 +815,79 @@ async function syncNow() {
   }
 }
 
-async function account() {
-  if (!store.status.enabled) {
-    toast('尚未設定 Firebase：目前畫線只存在這台瀏覽器（見 README）', 'error');
-    return;
-  }
-  try {
-    if (store.status.user) {
-      const st = store.status;
-      const info = [
-        `目前登入：${st.user.email}`,
-        `最後一次同步：${st.lastSync ? st.lastSync.toLocaleTimeString('zh-TW') : '（這次開啟後還沒有）'}`,
-        `待上傳：${store.pendingCount()} 筆`,
-        st.error ? `最後錯誤：${st.error}` : '目前沒有錯誤',
-        '',
-        '要登出嗎？（本機的畫線會保留）',
-      ].join('\n');
-      if (confirm(info)) await store.signOut();
-    } else {
-      await store.signIn();
-    }
-  } catch (e) {
-    toast(`登入失敗：${e.message}`, 'error');
-  }
+const ICON = {
+  sync: svg('<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>'),
+  export: svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>'),
+  import: svg('<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 18v2h16v-2"/>'),
+  login: svg('<path d="M14 4h5v16h-5"/><path d="M10 8l4 4-4 4M14 12H3"/>'),
+  logout: svg('<path d="M10 4H5v16h5"/><path d="M16 8l4 4-4 4M20 12H9"/>'),
+};
+
+/** 同步狀態的一句話＋顏色點 */
+function syncSummary() {
+  const st = store.status;
+  const n = store.pendingCount();
+  if (!st.enabled) return { color: '#787b86', text: '只存在這台瀏覽器（尚未設定雲端同步）' };
+  if (!st.user) return { color: '#f0a020', text: '還沒登入：清單、畫線只存在這台瀏覽器' };
+  if (st.error) return { color: '#f6465d', text: `同步失敗：${st.error}` };
+  if (!navigator.onLine) return { color: '#f0a020', text: `離線中，${n} 筆修改會在恢復網路後上傳` };
+  if (syncBusy) return { color: '#2962ff', text: '同步中…' };
+  if (n) return { color: '#f0a020', text: `${n} 筆修改等待上傳` };
+  return { color: UP, text: st.lastSync ? `全部已同步（${st.lastSync.toLocaleTimeString('zh-TW', { hour12: false })}）` : '已連線雲端' };
+}
+
+// 右上角人像：帳號與資料選單（同步、匯出／匯入備份、登入／登出）。以前是三顆分開的按鈕＋瀏覽器的 confirm 視窗。
+function accountMenu() {
+  const anchor = document.querySelector('[data-action-id="mc.account"]');
+  openPopover('account', anchor, (el, close) => {
+    const st = store.status;
+    const head = document.createElement('div');
+    head.className = 'mc-pop-head';
+    const av = document.createElement('div');
+    av.className = 'mc-pop-avatar';
+    if (st.user?.photoURL) av.append(Object.assign(document.createElement('img'), { src: st.user.photoURL, alt: '', referrerPolicy: 'no-referrer' }));
+    else av.textContent = (st.user?.displayName || st.user?.email || '?').slice(0, 1).toUpperCase();
+    if (!st.user) av.style.background = '#434651';
+    const who = document.createElement('div');
+    who.style.minWidth = '0';
+    const t = document.createElement('div');
+    t.className = 'mc-pop-title';
+    t.textContent = st.user ? (st.user.displayName || '已登入') : '尚未登入';
+    const sub = document.createElement('div');
+    sub.className = 'mc-pop-sub';
+    sub.textContent = st.user?.email ?? '登入 Google 後，電腦和手機的清單、畫線會自動同步';
+    who.append(t, sub);
+    head.append(av, who);
+
+    const stat = document.createElement('div');
+    stat.className = 'mc-pop-note';
+    stat.style.cssText = 'display:flex;align-items:center;gap:8px;padding-top:10px';
+    const { color, text } = syncSummary();
+    const dot = document.createElement('span');
+    dot.className = 'mc-pop-dot';
+    dot.style.background = color;
+    stat.append(dot, Object.assign(document.createElement('span'), { textContent: text }));
+
+    const body = document.createElement('div');
+    body.className = 'mc-pop-body';
+    body.append(
+      row({ icon: ICON.sync, text: '立即同步到雲端', kbd: matchMedia('(pointer: coarse)').matches ? '' : /Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S', disabled: !st.user, onClick: () => { close(); syncNow(); } }),
+      row({ icon: ICON.export, text: '匯出備份（JSON）', onClick: () => { close(); exportJson(); } }),
+      row({ icon: ICON.import, text: '匯入備份…', onClick: () => { close(); importJson(); } }),
+      sep(),
+      st.user
+        ? row({ icon: ICON.logout, text: '登出', onClick: async () => {
+          close();
+          const ok = await confirmDialog({ title: '登出 Google？', message: '這台瀏覽器的畫線和設定會保留，只是不再同步。', ok: '登出', danger: true });
+          if (ok) try { await store.signOut(); toast('已登出'); } catch (e) { toast(`登出失敗：${e.message}`, 'error'); }
+        } })
+        : row({ icon: ICON.login, text: '用 Google 登入', disabled: !st.enabled, onClick: async () => {
+          close();
+          try { await store.signIn(); } catch (e) { toast(`登入失敗：${e.message}`, 'error'); }
+        } }),
+    );
+    el.append(head, stat, body);
+  });
 }
 
 // ---------------------------------------------------------------- 固定範圍成交量分布
@@ -840,6 +932,14 @@ function setupVolumeProfileTool() {
 }
 
 // ---------------------------------------------------------------- 啟動
+// 載入畫面（index.html 的 #mc-splash）：圖表準備好就淡出；萬一卡住，15 秒後也拿掉，免得整個畫面被擋住
+function hideSplash() {
+  const el = document.querySelector('#mc-splash');
+  if (!el) return;
+  el.classList.add('mc-done');
+  setTimeout(() => el.remove(), 400);
+}
+setTimeout(hideSplash, 15_000);
 ws.chart.ready().then(async () => {
   chart().renderer.set('zoomAnchor', 'cursor'); // 滾輪以滑鼠位置為中心縮放
   // 跟 TradingView 一樣：在圖上拖曳可以同時左右、上下移動（一拖就從自動縮放切成手動）。
@@ -864,6 +964,25 @@ ws.chart.ready().then(async () => {
   else addDefaultIndicators();
   setTimeout(restorePanes, 800); // 套用記住的窗格高度
   setupLiqmapBar({ chart, anchor: () => document.querySelector('#chart') });
+  replay = setupReplay({ ws, chart, toast, refresh: () => ws.refreshActions?.() });
+  alerts.setupAlerts({
+    currentSymbol: () => symbolOf(chart().market?.symbol),
+    label: (sym) => SYMBOLS.find((x) => x.symbol === sym)?.ticker ?? tickerOf(sym),
+    fmt: (v, sym) => fmtPriceFor(v, SYMBOLS.find((x) => x.symbol === sym)?.market),
+    lastClose: (sym) => lastQuote(sym)?.c,
+    goto: (sym) => { const t = SYMBOLS.find((x) => x.symbol === sym)?.ticker; if (t) ws.active?.setSymbol(t); },
+    repaint: () => sceneRenderer()?.scheduler?.invalidate(4),
+    refresh: () => ws.refreshActions?.(),
+    toast,
+  });
+  // 分頁標題：代號＋最新價＋漲跌%（跟 TradingView 一樣，切到別的分頁也看得到）
+  setupTitle({
+    current: () => { const sym = symbolOf(chart().market?.symbol); return { sym, label: SYMBOLS.find((x) => x.symbol === sym)?.ticker }; },
+    quote: lastQuote,
+    fmt: (v, sym) => fmtPriceFor(v, SYMBOLS.find((x) => x.symbol === sym)?.market),
+    onLive: (f) => liveListeners.add(f),
+    onSymbol: (f) => chart().on('market:changed', () => setTimeout(f, 0)),
+  });
   // 上方工具列直接顯示日 / 週 / 月按鈕。這個「常用週期」只能經由 applyState 設定（建構參數不吃）
   if (!ws.getState().timeframeFavorites?.length) applyWorkspace({ ...ws.getState(), timeframeFavorites: TF_FAVS });
 
@@ -884,6 +1003,7 @@ ws.chart.ready().then(async () => {
     ws.refreshActions?.(); // BTC 專用按鈕（持有者成本、清算地圖）只在 BTC 顯示
     const sym = symbolOf(symbol);
     if (sym !== drawingsSymbol) loadDrawingsFor(sym);
+    alerts.onSymbolChange();
   });
   // K 線、指標：滑鼠移上去變手指、點一下選取、點兩下開設定、右鍵選單（見 interact.js）
   setupInteraction({ chart, paneGeom, root: document.querySelector('#chart') });
@@ -968,6 +1088,7 @@ ws.chart.ready().then(async () => {
       cfgTimer = setTimeout(saveWorkspace, 500);
     });
   } catch {}
+  hideSplash(); // 不用等雲端的畫線（可能要等網路）
   await loadDrawingsFor(symbolOf(chart().market?.symbol));
   frameView();
 

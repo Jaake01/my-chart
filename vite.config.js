@@ -122,9 +122,24 @@ const extLastPrice = () => ({
   },
 });
 
+// 圖例代號後面的「· LOCAL · 1D」：LOCAL 是資料來源（本機 JSON）的內部名稱，對使用者沒有意義。
+// Vela 沒有設定可以關，所以建置時改成先問 globalThis.__mcVenue(provider)（main.js 提供），回傳空字串就不顯示。
+const VENUE_FROM = 'this.metaEl.textContent = `${provider ? `· ${provider.toUpperCase()} ` : ""}· ${timeframeLabel(timeframe, this.i18n)}`;';
+const VENUE_TO = 'const mcVenue = globalThis.__mcVenue ? globalThis.__mcVenue(provider) : provider;' +
+  ' this.metaEl.textContent = `${mcVenue ? `· ${mcVenue.toUpperCase()} ` : ""}· ${timeframeLabel(timeframe, this.i18n)}`;';
+const hideVenue = () => ({
+  name: 'vela-hide-venue',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@luxalgo[\\/]vela[\\/]dist[\\/]chunk-[^\\/]+\.js(\?|$)/.test(id) || !code.includes('setMeta(timeframe, provider) {')) return null;
+    if (code.split(VENUE_FROM).length !== 2) throw new Error('vela-hide-venue：Vela 的圖例程式改了，請更新 vite.config.js');
+    return { code: code.replace(VENUE_FROM, VENUE_TO), map: null };
+  },
+});
+
 export default defineConfig({
   base: './', // GitHub Pages 的網址是 /my-chart/，用相對路徑就不用寫死 repo 名稱
-  plugins: [monthTicks(), frvpWidths(), extLastPrice(), copyData()],
+  plugins: [monthTicks(), frvpWidths(), extLastPrice(), hideVenue(), copyData()],
   optimizeDeps: { exclude: ['@luxalgo/vela'] }, // 開發模式也要經過 monthTicks（預先打包的套件不會走 transform）
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },

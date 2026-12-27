@@ -11,7 +11,7 @@ import { drawingTypes } from '@luxalgo/vela/plugin';
 
 
 const CSS = `
-.mc-favbar { position: fixed; z-index: 40; display: flex; align-items: center; gap: 2px; padding: 3px;
+.mc-favbar { position: fixed; z-index: 35; /* 在 Vela 的面板（25）之上、對話框和手機選單（40）之下 */ display: flex; align-items: center; gap: 2px; padding: 3px;
   background: #1e222d; border: 1px solid #363a45; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
   color: #d1d4dc; font: 12px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   user-select: none; -webkit-user-select: none; }

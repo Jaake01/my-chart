@@ -34,10 +34,16 @@ export default {
     const origin = request.headers.get('Origin') ?? '';
     const allowed = ALLOWED_ORIGINS.some((re) => re.test(origin));
     const cors = allowed
-      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, OPTIONS', Vary: 'Origin' }
+      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Alert-Key', Vary: 'Origin' }
       : {};
 
     if (request.method === 'OPTIONS') return new Response(null, { status: allowed ? 204 : 403, headers: cors });
+    // 價格警示（網頁關掉也通知）：見檔案最後面
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/alerts')) {
+      if (origin && !allowed) return json({ error: 'origin not allowed' }, 403, cors);
+      return alertsApi(request, env, path, cors);
+    }
     if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, cors);
     if (origin && !allowed) return json({ error: 'origin not allowed' }, 403, cors);
 
@@ -59,6 +65,11 @@ export default {
       }),
     );
     return json(out, 200, { ...cors, 'Cache-Control': 'no-store' });
+  },
+
+  // 每分鐘跑一次（Cloudflare 的 Cron Trigger，設定見 README「價格警示推播」）
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(checkAlerts(env));
   },
 };
 
@@ -208,4 +219,248 @@ async function fetchExt(symbol, meta) {
     return { price: round(fd), time: Date.now(), session: session === 'closed' ? 'post' : session, src: 'yahoo' };
   }
   return null;
+}
+
+// ================================================================ 價格警示推播（瀏覽器推播 Web Push）
+//
+// 網頁開著時，價格警示由網頁自己檢查（src/alerts.js）；網頁關掉後改由這裡每分鐘檢查一次，碰到就送瀏覽器推播
+// （電腦的系統通知、Android 通知；iPhone 要先把網站「加入主畫面」，從主畫面打開後才能開推播）。
+//
+// 需要（Cloudflare 後台的 Worker 設定；沒綁 KV 的話這一段整個不啟用，股票即時報價照常）：
+//   - KV 命名空間，綁定名稱 ALERTS
+//   - Cron Trigger：* * * * *（每分鐘）
+//   推播用的 VAPID 金鑰第一次用到時自動產生、存在 KV 的 vapid（不用自己產生）。
+//
+// 身分：網頁第一次用時隨機產生一把「警示金鑰」，存在使用者設定裡（登入後各裝置同步），請求時放在 X-Alert-Key 標頭。
+// Worker 只存金鑰的 SHA-256，當作這個使用者的 id。
+//
+// KV：
+//   u:<id>   { alerts: [{ id, symbol, label, price, dir }], fired: [警示 id…], log: [觸發紀錄], subs: [推播訂閱…] }
+//   index    [id…]（每分鐘檢查時不用 KV 的 list，免費方案一天只有 1000 次 list）
+//   vapid    { publicKey: base64url, jwk: 私鑰 JWK }
+//
+// API（網頁呼叫）：
+//   GET  /alerts              → { alerts, fired, log, vapid: 推播公鑰, devices: 已開推播的裝置數 }
+//   PUT  /alerts              { alerts } → 換掉整份清單（已經觸發過的 id 會被濾掉，不會被舊分頁加回來）
+//   POST /alerts/subscribe    { subscription } → 這台裝置開推播
+//   POST /alerts/unsubscribe  { endpoint } → 這台裝置關推播
+//   POST /alerts/test         { endpoint? } → 送一則測試推播（有 endpoint 就只送那台）
+
+const ALERT_MAX = 100; // 每個人最多幾個警示
+const SUB_MAX = 10; // 每個人最多幾台裝置
+const FIRED_KEEP = 200;
+const LOG_KEEP = 20;
+const SITE_URL = 'https://jaake01.github.io/my-chart/'; // 推播點下去打開的網址，也當作 VAPID 的聯絡資訊
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const blank = () => ({ alerts: [], fired: [], log: [], subs: [] });
+const readUser = async (env, id) => ({ ...blank(), ...((await env.ALERTS.get(`u:${id}`, 'json')) ?? {}) });
+const writeUser = (env, id, u) => env.ALERTS.put(`u:${id}`, JSON.stringify(u));
+
+/** 只收看起來正常的警示，避免奇怪的資料塞進 KV */
+function cleanAlert(a) {
+  if (!a || typeof a !== 'object') return null;
+  const price = Number(a.price);
+  if (typeof a.id !== 'string' || a.id.length > 40 || typeof a.symbol !== 'string' || a.symbol.length > 30) return null;
+  if (!Number.isFinite(price) || price <= 0 || (a.dir !== 'up' && a.dir !== 'down')) return null;
+  return { id: a.id, symbol: a.symbol, label: String(a.label ?? a.symbol).slice(0, 30), price, dir: a.dir, created: Number(a.created) || Date.now() };
+}
+
+/** 推播訂閱：只收 https 的 endpoint 和兩把鑰匙 */
+function cleanSub(s) {
+  const ep = s?.endpoint;
+  const p256dh = s?.keys?.p256dh;
+  const auth = s?.keys?.auth;
+  if (typeof ep !== 'string' || !/^https:\/\//.test(ep) || ep.length > 1000) return null;
+  if (typeof p256dh !== 'string' || typeof auth !== 'string' || p256dh.length > 200 || auth.length > 100) return null;
+  return { endpoint: ep, keys: { p256dh, auth }, at: Date.now() };
+}
+
+async function alertsApi(request, env, path, cors) {
+  if (!env.ALERTS) return json({ error: 'alerts not configured' }, 501, cors);
+  const key = request.headers.get('X-Alert-Key') ?? '';
+  if (!/^[A-Za-z0-9_-]{24,64}$/.test(key)) return json({ error: 'bad key' }, 401, cors);
+  const id = await sha256(key);
+  const u = await readUser(env, id);
+  const body = request.method === 'GET' ? null : await request.json().catch(() => null);
+  const addIndex = async () => {
+    const index = (await env.ALERTS.get('index', 'json')) ?? [];
+    if (!index.includes(id)) { index.push(id); await env.ALERTS.put('index', JSON.stringify(index)); }
+  };
+
+  if (request.method === 'GET' && path === '/alerts') {
+    const vapid = await getVapid(env);
+    return json({ alerts: u.alerts, fired: u.fired.slice(-50), log: u.log, vapid: vapid.publicKey, devices: u.subs.length }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  }
+  if (request.method === 'PUT' && path === '/alerts') {
+    const fired = new Set(u.fired);
+    const next = (Array.isArray(body?.alerts) ? body.alerts : []).map(cleanAlert).filter((a) => a && !fired.has(a.id)).slice(0, ALERT_MAX);
+    if (JSON.stringify(next) !== JSON.stringify(u.alerts)) { u.alerts = next; await writeUser(env, id, u); }
+    await addIndex();
+    return json({ ok: true, alerts: u.alerts, fired: u.fired.slice(-50) }, 200, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/subscribe') {
+    const sub = cleanSub(body?.subscription);
+    if (!sub) return json({ error: 'bad subscription' }, 400, cors);
+    u.subs = [...u.subs.filter((x) => x.endpoint !== sub.endpoint), sub].slice(-SUB_MAX);
+    await writeUser(env, id, u);
+    await addIndex();
+    return json({ ok: true, devices: u.subs.length }, 200, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/unsubscribe') {
+    u.subs = u.subs.filter((x) => x.endpoint !== body?.endpoint);
+    await writeUser(env, id, u);
+    return json({ ok: true, devices: u.subs.length }, 200, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/test') {
+    const subs = body?.endpoint ? u.subs.filter((x) => x.endpoint === body.endpoint) : u.subs;
+    if (!subs.length) return json({ error: 'no devices' }, 400, cors);
+    const res = await pushAll(env, id, u, subs, { title: '價格警示', body: '✅ 推播設定成功，價格碰到你設的價位時會通知這台裝置。', tag: 'test' });
+    return json({ ok: res.sent > 0, ...res }, res.sent > 0 ? 200 : 502, cors);
+  }
+  return json({ error: 'not found' }, 404, cors);
+}
+
+// ---------------------------------------------------------------- Web Push（RFC 8291 加密＋RFC 8292 VAPID）
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+const concat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+};
+const utf8 = (t) => new TextEncoder().encode(t);
+
+let vapidCache = null;
+/** VAPID 金鑰：第一次用到時產生，存在 KV（之後每次都用同一組，不然已經開推播的裝置會收不到） */
+async function getVapid(env) {
+  if (vapidCache) return vapidCache;
+  let v = await env.ALERTS.get('vapid', 'json');
+  if (!v) {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    v = { publicKey: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)), jwk: await crypto.subtle.exportKey('jwk', kp.privateKey) };
+    await env.ALERTS.put('vapid', JSON.stringify(v));
+  }
+  vapidCache = { ...v, key: await crypto.subtle.importKey('jwk', v.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']) };
+  return vapidCache;
+}
+
+async function vapidAuth(env, endpoint) {
+  const v = await getVapid(env);
+  const head = b64u(utf8(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const claims = b64u(utf8(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: SITE_URL })));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, v.key, utf8(`${head}.${claims}`));
+  return `vapid t=${head}.${claims}.${b64u(sig)}, k=${v.publicKey}`;
+}
+
+async function hkdf(salt, ikm, info, bytes) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, bytes * 8));
+}
+
+/** 把通知內容加密成 aes128gcm（只有那台瀏覽器解得開） */
+export async function encryptPush(sub, payload) {
+  const uaPublic = unb64u(sub.keys.p256dh);
+  const authSecret = unb64u(sub.keys.auth);
+  const as = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, as.privateKey, 256));
+  const ikm = await hkdf(authSecret, shared, concat(utf8('WebPush: info\0'), uaPublic, asPublic), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, utf8('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, utf8('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, concat(utf8(payload), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 0x10, 0]); // 記錄大小 4096
+  return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, ct);
+}
+
+/** 送一則推播；回傳 HTTP 狀態（404／410＝這個訂閱已經失效） */
+async function sendPush(env, sub, msg) {
+  const body = await encryptPush(sub, JSON.stringify(msg));
+  const r = await fetch(sub.endpoint, {
+    method: 'POST',
+    headers: { Authorization: await vapidAuth(env, sub.endpoint), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '3600', Urgency: 'high' },
+    body,
+  });
+  return r.status;
+}
+
+/** 送給這個使用者的每一台裝置；失效的訂閱順便刪掉（會寫回 u，呼叫端負責存檔或這裡存） */
+async function pushAll(env, id, u, subs, msg) {
+  let sent = 0;
+  const dead = new Set();
+  for (const s of subs) {
+    try {
+      const st = await sendPush(env, s, { url: SITE_URL, ...msg });
+      if (st >= 200 && st < 300) sent++;
+      else if (st === 404 || st === 410) dead.add(s.endpoint);
+    } catch {}
+  }
+  if (dead.size) { u.subs = u.subs.filter((x) => !dead.has(x.endpoint)); await writeUser(env, id, u); }
+  return { sent, removed: dead.size };
+}
+
+// ---------------------------------------------------------------- 每分鐘檢查
+async function checkAlerts(env) {
+  if (!env.ALERTS) return;
+  const index = (await env.ALERTS.get('index', 'json')) ?? [];
+  const users = (await Promise.all(index.map(async (id) => [id, await readUser(env, id)]))).filter(([, u]) => u.alerts.length);
+  if (!users.length) return;
+  const symbols = [...new Set(users.flatMap(([, u]) => u.alerts.map((a) => a.symbol)))];
+  const prices = await fetchPrices(symbols);
+  for (const [id, u] of users) {
+    const hit = u.alerts.filter((a) => {
+      const p = prices[a.symbol];
+      return Number.isFinite(p) && (a.dir === 'up' ? p >= a.price : p <= a.price);
+    });
+    if (!hit.length) continue;
+    const ids = new Set(hit.map((a) => a.id));
+    u.alerts = u.alerts.filter((a) => !ids.has(a.id));
+    u.fired = [...u.fired, ...ids].slice(-FIRED_KEEP);
+    const now = Date.now();
+    u.log = [...hit.map((a) => ({ ...a, firedAt: now, firedPrice: prices[a.symbol] })), ...u.log].slice(0, LOG_KEEP);
+    await writeUser(env, id, u);
+    for (const a of hit) {
+      await pushAll(env, id, u, u.subs, {
+        title: `${a.label} ${a.dir === 'up' ? '漲破' : '跌破'} ${fmtNum(a.price)}`,
+        body: `現價 ${fmtNum(prices[a.symbol])}`,
+        tag: a.id,
+        symbol: a.symbol,
+      });
+    }
+  }
+}
+
+const fmtNum = (v) => v.toLocaleString('en-US', { maximumFractionDigits: v >= 100 ? 2 : 4 });
+
+/** 代號（symbols.json 的寫法）→ 最新價。加密貨幣一次問幣安；其他每檔問一次 Yahoo（免費方案一次最多 50 個子請求） */
+async function fetchPrices(symbols) {
+  const out = {};
+  const coins = symbols.filter((s) => s.startsWith('BINANCE:'));
+  const others = symbols.filter((s) => !s.startsWith('BINANCE:') && SYMBOL_RE.test(s)).slice(0, 40);
+  if (coins.length) {
+    try {
+      const pairs = coins.map((s) => s.slice(8));
+      const r = await fetch(`https://data-api.binance.vision/api/v3/ticker/price?symbols=${encodeURIComponent(JSON.stringify(pairs))}`);
+      if (r.ok) for (const t of await r.json()) out[`BINANCE:${t.symbol}`] = Number(t.price);
+    } catch {}
+  }
+  await Promise.all(others.map(async (s) => {
+    for (const host of YAHOO_HOSTS) {
+      try {
+        const r = await fetch(`${host}/v8/finance/chart/${encodeURIComponent(s)}?interval=1d&range=1d`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+        if (!r.ok) continue;
+        const px = (await r.json())?.chart?.result?.[0]?.meta?.regularMarketPrice;
+        if (Number.isFinite(px)) { out[s] = px; return; }
+      } catch {}
+    }
+  }));
+  return out;
 }

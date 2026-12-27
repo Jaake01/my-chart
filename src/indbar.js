@@ -119,7 +119,8 @@ export function setupIndbar({ chart, ws, toast, specs, defaults, addOnce = [] })
       disposers.get(type)?.();
       const sp = specs[type] ?? {};
       const name = nameOf(type);
-      const hint = '（按住左右拖曳排序，右鍵更多）';
+      // 拖曳排序、右鍵只有電腦版能用；手機版這串字會出現在「更多」選單裡，又長又用不到
+      const hint = window.matchMedia?.('(pointer: coarse)').matches ? '' : '（按住左右拖曳排序，右鍵更多）';
       disposers.set(type, registerWidgetAction({
         id: ID_PREFIX + type,
         target: 'topbar',

@@ -69,14 +69,12 @@ export function aggregate(daily, tf) {
 export class LocalJsonProvider {
   /**
    * @param {{symbol:string, name:string, timezone?:string}[]} symbols
-   * @param {{aggregate?: boolean, base?: string}} opts aggregate=false 用來實驗「只給日 K」時 Vela 的行為
+   * @param {{base?: string}} opts
    */
   constructor(symbols, opts = {}) {
     this.list = symbols;
-    this.doAggregate = opts.aggregate !== false;
     this.base = opts.base ?? './data/';
     this.cache = new Map(); // ticker → Promise<daily bars>
-    this.log = [];
   }
 
   info() {
@@ -188,16 +186,10 @@ export class LocalJsonProvider {
   }
 
   async getBars(ticker, timeframe, range = {}) {
-    this.log.push({ ticker, timeframe, range: { ...range } });
     const daily = await this.loadDaily(ticker);
     const tf = normTf(timeframe);
-    let bars;
-    if (!this.doAggregate) {
-      bars = daily; // 實驗模式：不管要什麼週期都只回日 K
-    } else {
-      if (!tf) throw new DataUnavailableError({ reason: 'timeframe', symbol: ticker, timeframe, finest: '1D', default: '1D' });
-      bars = aggregate(daily, tf);
-    }
+    if (!tf) throw new DataUnavailableError({ reason: 'timeframe', symbol: ticker, timeframe, finest: '1D', default: '1D' });
+    const bars = aggregate(daily, tf);
     const { from, to, limit } = range;
     let lo = 0;
     let hi = bars.length;
