@@ -6,7 +6,8 @@
 // - 觸發後從清單移除，記在「最近觸發」（最多 20 筆）。
 // - 清單存在使用者設定的 prefs（alerts、alertLog），登入後電腦、手機同步。
 // - 網頁開著（分頁可以在背景）時由網頁檢查；價格來自即時報價（加密貨幣 Binance、股票 Worker）。
-// - 網頁關掉後：清單也上傳到自己的 Cloudflare Worker（worker/stock-live.js 後半段），由它每分鐘檢查、傳 Telegram。
+// - 網頁關掉後：清單也上傳到自己的 Cloudflare Worker（worker/stock-live.js 後半段），由它每分鐘檢查、送瀏覽器推播
+//   （public/sw.js 顯示通知）。每台裝置要各自在鈴鐺選單按「開啟這台的推播通知」。
 //   Worker 沒設定 KV 時（回 501）這部分自動停用，只剩網頁內的檢查。
 
 import { registerRendererLayer } from '@luxalgo/vela/plugin';
@@ -171,7 +172,7 @@ export function onPrice(symbol, price) {
 
 // ---------------------------------------------------------------- 雲端（Worker）：網頁關掉也通知
 // remote.state：'unknown'（還沒問過）| 'on'（Worker 有開警示功能）| 'off'（沒設定或連不上）
-const remote = { state: STOCK_LIVE_URL ? 'unknown' : 'off', telegram: false, bot: null, busy: false };
+const remote = { state: STOCK_LIVE_URL ? 'unknown' : 'off', vapid: null, devices: 0, sub: null };
 
 /** 這個使用者的警示金鑰（存在 prefs，登入後各裝置共用同一把，Worker 才認得是同一個人） */
 function alertKey() {
@@ -232,8 +233,9 @@ async function pull() {
   remote.checked = true;
   try {
     const res = await api('GET', '/alerts');
-    remote.telegram = !!res.telegram;
-    remote.bot = res.bot;
+    remote.vapid = res.vapid ?? null;
+    remote.devices = res.devices ?? 0;
+    remote.sub = await currentSub();
     applyFired(res);
     // 這台的清單跟 Worker 不一樣（例如之前離線新增的）：上傳一次
     if (JSON.stringify(res.alerts?.map((a) => a.id).sort()) !== JSON.stringify(alerts.map((a) => a.id).sort())) pushSoon();
@@ -243,18 +245,64 @@ async function pull() {
   if (isOpen('alerts')) { closePopover(); openMenu(false); }
 }
 
-async function linkTelegram() {
-  // 先開視窗再拿網址：等 fetch 回來才 window.open 的話，Safari 會當成彈出式廣告擋掉
-  const w = window.open('about:blank', '_blank');
-  try {
-    const { url } = await api('POST', '/alerts/link');
-    if (w) w.location.href = url; else location.href = url;
-    deps.toast('在 Telegram 按「開始」就完成連結，回到這裡會自動更新');
-  } catch (e) {
-    w?.close();
-    deps.toast(`連結 Telegram 失敗：${e.message}`, 'error');
-  }
+// ---- 推播（Service Worker＋Push API）
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// iPhone／iPad：只有「加入主畫面」後、從主畫面打開的網站才能用推播（iOS 16.4 起）
+const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+let swReg = null;
+async function registration() {
+  if (!pushSupported()) return null;
+  swReg ??= await navigator.serviceWorker.register('./sw.js').catch(() => null);
+  return swReg;
 }
+async function currentSub() {
+  const reg = await registration();
+  return reg ? reg.pushManager.getSubscription().catch(() => null) : null;
+}
+
+async function enablePush() {
+  try {
+    if (!remote.vapid) throw new Error('Worker 沒有回傳推播金鑰');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error(perm === 'denied' ? '通知被封鎖了，要到瀏覽器的網站設定裡改成允許' : '沒有允許通知');
+    const reg = await registration();
+    if (!reg) throw new Error('這個瀏覽器不支援推播');
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    // 金鑰換過（例如 Worker 的 KV 重建）：舊訂閱要先取消
+    if (sub && b64u(sub.options?.applicationServerKey) !== remote.vapid) { await sub.unsubscribe(); sub = null; }
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(remote.vapid) });
+    const res = await api('POST', '/alerts/subscribe', { subscription: sub.toJSON() });
+    remote.sub = sub;
+    remote.devices = res.devices ?? remote.devices;
+    pushSoon();
+    deps.toast('已開啟這台的推播通知，網頁關掉也會通知');
+  } catch (e) {
+    deps.toast(`開啟推播失敗：${e.message}`, 'error');
+  }
+  if (isOpen('alerts')) { closePopover(); openMenu(false); }
+}
+
+async function disablePush() {
+  try {
+    const sub = await currentSub();
+    if (sub) {
+      const res = await api('POST', '/alerts/unsubscribe', { endpoint: sub.endpoint });
+      remote.devices = res.devices ?? remote.devices;
+      await sub.unsubscribe();
+    }
+    remote.sub = null;
+    deps.toast('已關閉這台的推播通知');
+  } catch (e) {
+    deps.toast(`關閉推播失敗：${e.message}`, 'error');
+  }
+  if (isOpen('alerts')) { closePopover(); openMenu(false); }
+}
+
+const b64u = (buf) => (buf ? btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
 
 // ---------------------------------------------------------------- 鈴鐺選單
 const svg = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -341,7 +389,7 @@ export function openMenu(refresh = true) {
       r.append(dot, txt, del);
       body.append(r);
     }
-    body.append(telegramSection());
+    body.append(pushSection());
     if (log.length) {
       const h = document.createElement('div');
       h.className = 'mc-pop-note';
@@ -361,7 +409,7 @@ export function openMenu(refresh = true) {
   });
 }
 
-function telegramSection() {
+function pushSection() {
   const box = document.createElement('div');
   box.className = 'mc-pop-note';
   box.style.cssText = 'border-top:1px solid #2a2e39;margin-top:6px;padding-top:10px;display:flex;flex-direction:column;gap:8px';
@@ -369,22 +417,29 @@ function telegramSection() {
   const btns = document.createElement('div');
   btns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
   const b = (text, fn, ghost = true) => Object.assign(document.createElement('button'), { type: 'button', className: `mc-pop-btn${ghost ? ' mc-pop-ghost' : ''}`, textContent: text, onclick: fn });
+  box.append(line);
   if (remote.state !== 'on') {
-    line.textContent = remote.state === 'unknown' ? '檢查 Telegram 推播設定中…' : '網頁開著時才會檢查。要在網頁關掉後也收到通知，要先設定 Worker 的 Telegram 推播（見 README）。';
-    box.append(line);
+    line.textContent = remote.state === 'unknown' ? '檢查推播設定中…' : '網頁開著時才會檢查。要在網頁關掉後也收到通知，要先設定 Worker 的推播（見 README「價格警示推播」）。';
     return box;
   }
-  if (remote.telegram) {
-    line.textContent = '✓ 已連結 Telegram：網頁關掉時，Worker 每分鐘檢查一次，碰到就傳訊息給你。';
+  if (!pushSupported() || (isIos() && !standalone())) {
+    line.textContent = isIos()
+      ? 'iPhone 要先把網站加到主畫面（Safari 下方「分享」→「加入主畫面」），從主畫面打開後才能開推播。'
+      : '這個瀏覽器不支援推播通知，網頁開著時才會檢查。';
+    return box;
+  }
+  const others = Math.max(0, remote.devices - (remote.sub ? 1 : 0));
+  if (remote.sub) {
+    line.textContent = `✓ 這台已開推播：網頁關掉後，雲端每分鐘檢查一次，碰到就通知。${others ? `（另外還有 ${others} 台裝置）` : ''}`;
     btns.append(
-      b('傳測試訊息', async () => { try { await api('POST', '/alerts/test'); deps.toast('已傳出測試訊息，看一下 Telegram'); } catch (e) { deps.toast(`測試失敗：${e.message}`, 'error'); } }),
-      b('取消連結', async () => { try { await api('POST', '/alerts/unlink'); remote.telegram = false; closePopover(); openMenu(false); } catch (e) { deps.toast(e.message, 'error'); } }),
+      b('傳測試通知', async () => { try { await api('POST', '/alerts/test', { endpoint: remote.sub.endpoint }); deps.toast('已送出測試通知'); } catch (e) { deps.toast(`測試失敗：${e.message}`, 'error'); } }),
+      b('關閉這台的推播', disablePush),
     );
   } else {
-    line.textContent = '網頁關掉後也想收到通知？連結 Telegram，由雲端每分鐘幫你檢查。';
-    btns.append(b('連結 Telegram', linkTelegram, false));
+    line.textContent = `網頁關掉後也想收到通知？開啟推播，由雲端每分鐘幫你檢查。${others ? `（已有 ${others} 台裝置開啟）` : ''}`;
+    btns.append(b('開啟這台的推播通知', enablePush, false));
   }
-  box.append(line, btns);
+  box.append(btns);
   return box;
 }
 
@@ -399,7 +454,11 @@ export function setupAlerts(d) {
   deps = d;
   changed(false);
   pull();
-  // 回到這個分頁（例如剛在 Telegram 按完開始）：再問一次 Worker
+  // 點推播通知打開網頁：切到那個代號（public/sw.js 傳來的，或網址上的 #symbol=）
+  navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'mc-goto' && e.data.symbol) deps.goto(e.data.symbol); });
+  const m = /#symbol=([^&]+)/.exec(location.hash);
+  if (m) { deps.goto(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); }
+  // 回到這個分頁：再問一次 Worker（別台裝置觸發過的警示要拿掉）
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
 }
 
