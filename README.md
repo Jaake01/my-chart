@@ -23,7 +23,7 @@ npm run dev
 
 - **上方工具列**：代號、比較商品（⊕）、日／週／月（1D / 1W / 1M）、圖表類型（K 線／線圖／平均 K…）、對數刻度、磁吸（關 → 弱 → 強）、指標選單、復原／重做；右邊是價格警示（鈴鐺）、K 線回放、隱藏全部畫線、側邊面板、截圖、全螢幕、帳號選單。
 - **帳號選單**（右上角人像）：登入狀態、同步狀態（綠＝全部已同步、橘＝有修改待上傳或還沒登入、紅＝同步失敗），立即同步（Ctrl+S）、匯出／匯入 JSON 備份、登入／登出。
-- **價格警示**：按鈴鐺輸入價格（比現價高＝漲破、低＝跌破），或在圖上按右鍵「在這個價位新增價格警示」，或 Alt+A（十字線所在價位）。圖上畫橘色虛線＋標籤；觸發時跳提示、系統通知（第一次會問要不要允許）、提示音，然後從清單移除、記在「最近觸發」。清單跟著設定同步到雲端。網頁開著（可以在背景分頁）才會檢查（`src/alerts.js`）。
+- **價格警示**：按鈴鐺輸入價格（比現價高＝漲破、低＝跌破），或在圖上按右鍵「在這個價位新增價格警示」，或 Alt+A（十字線所在價位）。圖上畫橘色虛線＋標籤；觸發時跳提示、系統通知（第一次會問要不要允許）、提示音，然後從清單移除、記在「最近觸發」。清單跟著設定同步到雲端。網頁開著（可以在背景分頁）時由網頁檢查；設定好 Worker 後，網頁關掉也會傳 Telegram（見下方「價格警示推播到 Telegram」，`src/alerts.js`）。
 - **K 線回放**：右上角回放按鈕（或 Alt+Shift+R）→ 在圖上點一下 K 棒當起點，或按「隨機起點」；圖上也可以按右鍵「從這根 K 棒開始回放」。控制列可以播放／暫停（Shift+空白鍵）、下一根（Shift+→）、調速度（0.5x～20x）、重選起點、結束。用的是 Vela 內建的回放引擎（`src/replay.js`）。
 - **分頁標題**顯示代號、最新價、漲跌%（例如「BTCUSDT 49,360 ▲0.03%」），切到別的分頁也看得到。
 - **可以加到手機桌面**（PWA）：Safari「分享 → 加入主畫面」、Chrome「安裝應用程式」，開起來是全螢幕、沒有網址列。
@@ -154,6 +154,31 @@ python scripts/update_data.py
 - 改了 `worker/stock-live.js` 要再貼一次（或再 `wrangler deploy` 一次），push 到 GitHub 不會自動更新 Worker。
 - 分頁切到背景時會暫停輪詢，切回來馬上更新。
 - 美股盤前／盤後／夜盤（2026/12/6 起 23 小時交易）：Worker 另外向 Nasdaq 網站的報價 API 拿延長時段的最新成交（抓不到改用 Yahoo 的 fulldayPrice），回傳在 `ext`。網頁上自選清單的價格會換成那個時段的價格（前面小字「盤前／盤後／夜」），日 K 圖最後一根後面多一根半透明虛框的「暫時 K 棒」（旁邊標「夜盤 128.56」），報價時間寫在左上角圖例那一行的漲跌後面（仿 TradingView：時段小色塊「☾ 夜盤」＋白字「報價 12/9 14:28」，盤前是橘色太陽、盤後是藍色月亮）；這根只是顯示，不存檔，正規時段開盤就換成正式 K 棒（`src/extCandle.js`）。
+
+## 價格警示推播到 Telegram（網頁關掉也通知）
+
+網頁開著時，價格警示由網頁自己檢查。要在網頁關掉後也收到通知，讓股票即時那個 Cloudflare Worker 每分鐘幫你檢查，碰到就傳 Telegram 訊息。全部用免費方案就夠。沒設定的話鈴鐺選單會寫「網頁開著時才會檢查」，其他功能不受影響。
+
+1. **建立 Telegram 機器人**：在 Telegram 搜尋 `@BotFather` → 傳 `/newbot` → 取名字 → 取帳號（要用 `bot` 結尾，例如 `jaake_chart_bot`）。它會回一串權杖（token），像 `123456:ABC-...`，先記下來。
+2. **建立 KV**（Worker 用來存警示清單）：Cloudflare 後台左側 **Storage & Databases → KV → Create** → 名稱填 `my-chart-alerts`。
+3. **把 KV 接到 Worker**：Workers & Pages → `my-chart-live` → **Settings → Bindings → Add → KV namespace** → Variable name 填 `ALERTS`、選剛剛的 `my-chart-alerts` → Deploy。
+4. **設定變數**：同一頁 **Settings → Variables and Secrets → Add**，加三個：
+   - `TELEGRAM_BOT_TOKEN`，類型 Secret，值是第 1 步的權杖
+   - `TELEGRAM_WEBHOOK_SECRET`，類型 Secret，值自己亂打一串英文和數字（例如 30 個字）
+   - `TELEGRAM_BOT_USERNAME`，類型 Text，值是機器人帳號（不含 @）
+5. **每分鐘檢查一次**：**Settings → Trigger Events → Add → Cron Triggers** → 選每分鐘（`* * * * *`）。
+6. **更新 Worker 程式**：**Edit code** → 全部刪掉，貼上 repo 裡最新的 `worker/stock-live.js` → **Deploy**。
+7. **讓 Telegram 把訊息轉給 Worker**：瀏覽器打開下面這個網址（換掉 `<權杖>`、`<帳號>`、`<祕密>`），看到 `Webhook was set` 就好：
+
+   ```
+   https://api.telegram.org/bot<權杖>/setWebhook?url=https://my-chart-live.<帳號>.workers.dev/telegram&secret_token=<祕密>
+   ```
+8. **連結**：網頁右上角鈴鐺 → 「連結 Telegram」→ 在 Telegram 按「開始」→ 回到網頁，鈴鐺選單會變成「✓ 已連結」，可以按「傳測試訊息」試一下。
+
+- 用 wrangler 部署的話，`worker/wrangler.toml` 最後面有對應的設定（拿掉 `#` 就好）。
+- 誰是誰：網頁第一次用時隨機產生一把「警示金鑰」，跟著使用者設定同步（登入 Google 後電腦、手機共用同一組警示和同一個 Telegram）。Worker 只存金鑰的雜湊值。
+- 觸發後兩邊都會從清單移除、記在「最近觸發」；網頁開著時可能網頁和 Telegram 都通知一次。
+- 股票價格用 Yahoo 的正規時段價格，加密貨幣用幣安；每分鐘一次，所以極短暫的穿價可能抓不到。
 
 ## 授權
 

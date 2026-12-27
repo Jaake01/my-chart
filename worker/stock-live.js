@@ -34,10 +34,17 @@ export default {
     const origin = request.headers.get('Origin') ?? '';
     const allowed = ALLOWED_ORIGINS.some((re) => re.test(origin));
     const cors = allowed
-      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, OPTIONS', Vary: 'Origin' }
+      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Alert-Key', Vary: 'Origin' }
       : {};
 
     if (request.method === 'OPTIONS') return new Response(null, { status: allowed ? 204 : 403, headers: cors });
+    // 價格警示（網頁關掉也通知）：見檔案最後面
+    const path = new URL(request.url).pathname;
+    if (path === '/telegram') return telegramWebhook(request, env);
+    if (path.startsWith('/alerts')) {
+      if (origin && !allowed) return json({ error: 'origin not allowed' }, 403, cors);
+      return alertsApi(request, env, path, cors);
+    }
     if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405, cors);
     if (origin && !allowed) return json({ error: 'origin not allowed' }, 403, cors);
 
@@ -59,6 +66,11 @@ export default {
       }),
     );
     return json(out, 200, { ...cors, 'Cache-Control': 'no-store' });
+  },
+
+  // 每分鐘跑一次（Cloudflare 的 Cron Trigger，設定見 README「價格警示推播到 Telegram」）
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(checkAlerts(env));
   },
 };
 
@@ -208,4 +220,184 @@ async function fetchExt(symbol, meta) {
     return { price: round(fd), time: Date.now(), session: session === 'closed' ? 'post' : session, src: 'yahoo' };
   }
   return null;
+}
+
+// ================================================================ 價格警示推播（Telegram）
+//
+// 網頁開著時，價格警示由網頁自己檢查（src/alerts.js）；網頁關掉後改由這裡每分鐘檢查一次，碰到就傳 Telegram 訊息。
+//
+// 需要（都在 Cloudflare 的 Worker 設定裡加，沒設定的話這一段整個不啟用，股票即時報價照常）：
+//   - KV 命名空間，綁定名稱 ALERTS
+//   - 祕密變數 TELEGRAM_BOT_TOKEN（BotFather 給的權杖）、TELEGRAM_WEBHOOK_SECRET（自己亂打一串英數字）
+//   - 一般變數 TELEGRAM_BOT_USERNAME（機器人的帳號，不含 @）
+//   - Cron Trigger：* * * * *（每分鐘）
+//
+// 身分：網頁第一次用時隨機產生一把「警示金鑰」，存在使用者設定裡（登入後各裝置同步），請求時放在 X-Alert-Key 標頭。
+// Worker 只存金鑰的 SHA-256，當作這個使用者的 id。
+//
+// KV：
+//   u:<id>     { alerts: [{ id, symbol, label, price, dir }], fired: [警示 id…], log: [觸發紀錄], chat: Telegram chat id }
+//   index      [id…]（每分鐘檢查時不用 KV 的 list，免費方案一天只有 1000 次 list）
+//   link:<碼>  id（連結 Telegram 用的一次性代碼，10 分鐘過期）
+//
+// API（網頁呼叫）：
+//   GET  /alerts        → { alerts, fired, log, telegram: 是否已連結, bot: 機器人帳號 }
+//   PUT  /alerts        { alerts } → 換掉整份清單（已經觸發過的 id 會被濾掉，不會被舊分頁加回來）
+//   POST /alerts/link   → { url }：打開這個網址、在 Telegram 按「開始」就連結完成
+//   POST /alerts/test   → 傳一則測試訊息
+//   POST /alerts/unlink → 取消連結
+
+const ALERT_MAX = 100; // 每個人最多幾個警示
+const FIRED_KEEP = 200;
+const LOG_KEEP = 20;
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const blank = () => ({ alerts: [], fired: [], log: [], chat: null });
+const readUser = async (env, id) => (await env.ALERTS.get(`u:${id}`, 'json')) ?? blank();
+const writeUser = (env, id, u) => env.ALERTS.put(`u:${id}`, JSON.stringify(u));
+
+/** 只收看起來正常的警示，避免奇怪的資料塞進 KV */
+function cleanAlert(a) {
+  if (!a || typeof a !== 'object') return null;
+  const price = Number(a.price);
+  if (typeof a.id !== 'string' || a.id.length > 40 || typeof a.symbol !== 'string' || a.symbol.length > 30) return null;
+  if (!Number.isFinite(price) || price <= 0 || (a.dir !== 'up' && a.dir !== 'down')) return null;
+  return { id: a.id, symbol: a.symbol, label: String(a.label ?? a.symbol).slice(0, 30), price, dir: a.dir, created: Number(a.created) || Date.now() };
+}
+
+async function alertsApi(request, env, path, cors) {
+  if (!env.ALERTS) return json({ error: 'alerts not configured' }, 501, cors);
+  const key = request.headers.get('X-Alert-Key') ?? '';
+  if (!/^[A-Za-z0-9_-]{24,64}$/.test(key)) return json({ error: 'bad key' }, 401, cors);
+  const id = await sha256(key);
+  const u = await readUser(env, id);
+
+  if (request.method === 'GET' && path === '/alerts') {
+    return json({ alerts: u.alerts, fired: u.fired.slice(-50), log: u.log, telegram: !!u.chat, bot: env.TELEGRAM_BOT_USERNAME ?? null }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  }
+  if (request.method === 'PUT' && path === '/alerts') {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: 'bad json' }, 400, cors); }
+    const fired = new Set(u.fired);
+    const next = (Array.isArray(body?.alerts) ? body.alerts : []).map(cleanAlert).filter((a) => a && !fired.has(a.id)).slice(0, ALERT_MAX);
+    if (JSON.stringify(next) !== JSON.stringify(u.alerts)) {
+      u.alerts = next;
+      await writeUser(env, id, u);
+    }
+    const index = (await env.ALERTS.get('index', 'json')) ?? [];
+    if (!index.includes(id)) { index.push(id); await env.ALERTS.put('index', JSON.stringify(index)); }
+    return json({ ok: true, alerts: u.alerts, fired: u.fired.slice(-50) }, 200, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/link') {
+    if (!env.TELEGRAM_BOT_USERNAME) return json({ error: 'telegram not configured' }, 501, cors);
+    const code = crypto.randomUUID().replace(/-/g, '');
+    await env.ALERTS.put(`link:${code}`, id, { expirationTtl: 600 });
+    return json({ url: `https://t.me/${env.TELEGRAM_BOT_USERNAME}?start=${code}` }, 200, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/test') {
+    if (!u.chat) return json({ error: 'not linked' }, 400, cors);
+    const ok = await tgSend(env, u.chat, '✅ my-chart 價格警示：連結成功，價格碰到你設的價位時會傳到這裡。');
+    return json({ ok }, ok ? 200 : 502, cors);
+  }
+  if (request.method === 'POST' && path === '/alerts/unlink') {
+    u.chat = null;
+    await writeUser(env, id, u);
+    return json({ ok: true }, 200, cors);
+  }
+  return json({ error: 'not found' }, 404, cors);
+}
+
+async function tgSend(env, chat, text) {
+  if (!env.TELEGRAM_BOT_TOKEN) return false;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+    });
+    return r.ok;
+  } catch { return false; }
+}
+
+/** Telegram 傳來的訊息（setWebhook 指到 /telegram）。只處理「/start 連結碼」 */
+async function telegramWebhook(request, env) {
+  if (!env.ALERTS || !env.TELEGRAM_WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.TELEGRAM_WEBHOOK_SECRET) {
+    return new Response('forbidden', { status: 403 });
+  }
+  let upd;
+  try { upd = await request.json(); } catch { return new Response('ok'); }
+  const msg = upd?.message;
+  const chat = msg?.chat?.id;
+  const m = /^\/start(?:\s+([a-f0-9]{32}))?/.exec(msg?.text ?? '');
+  if (!chat || !m) return new Response('ok');
+  const id = m[1] ? await env.ALERTS.get(`link:${m[1]}`) : null;
+  if (!id) {
+    await tgSend(env, chat, '請到 my-chart 網頁的價格警示（鈴鐺）按「連結 Telegram」，再從那裡打開這個機器人。');
+    return new Response('ok');
+  }
+  const u = await readUser(env, id);
+  u.chat = chat;
+  await writeUser(env, id, u);
+  await env.ALERTS.delete(`link:${m[1]}`);
+  await tgSend(env, chat, '✅ 已連結 my-chart。網頁關掉時，價格警示也會傳到這裡。');
+  return new Response('ok');
+}
+
+// ---------------------------------------------------------------- 每分鐘檢查
+async function checkAlerts(env) {
+  if (!env.ALERTS) return;
+  const index = (await env.ALERTS.get('index', 'json')) ?? [];
+  const users = (await Promise.all(index.map(async (id) => [id, await readUser(env, id)]))).filter(([, u]) => u.alerts.length);
+  if (!users.length) return;
+  const symbols = [...new Set(users.flatMap(([, u]) => u.alerts.map((a) => a.symbol)))];
+  const prices = await fetchPrices(symbols);
+  for (const [id, u] of users) {
+    const hit = u.alerts.filter((a) => {
+      const p = prices[a.symbol];
+      return Number.isFinite(p) && (a.dir === 'up' ? p >= a.price : p <= a.price);
+    });
+    if (!hit.length) continue;
+    const ids = new Set(hit.map((a) => a.id));
+    u.alerts = u.alerts.filter((a) => !ids.has(a.id));
+    u.fired = [...u.fired, ...ids].slice(-FIRED_KEEP);
+    const now = Date.now();
+    u.log = [...hit.map((a) => ({ ...a, firedAt: now, firedPrice: prices[a.symbol] })), ...u.log].slice(0, LOG_KEEP);
+    await writeUser(env, id, u);
+    if (u.chat) {
+      for (const a of hit) {
+        await tgSend(env, u.chat, `🔔 ${a.label} ${a.dir === 'up' ? '漲破' : '跌破'} ${fmtNum(a.price)}（現價 ${fmtNum(prices[a.symbol])}）`);
+      }
+    }
+  }
+}
+
+const fmtNum = (v) => v.toLocaleString('en-US', { maximumFractionDigits: v >= 100 ? 2 : 4 });
+
+/** 代號（symbols.json 的寫法）→ 最新價。加密貨幣一次問幣安；其他每檔問一次 Yahoo（免費方案一次最多 50 個子請求） */
+async function fetchPrices(symbols) {
+  const out = {};
+  const coins = symbols.filter((s) => s.startsWith('BINANCE:'));
+  const others = symbols.filter((s) => !s.startsWith('BINANCE:') && SYMBOL_RE.test(s)).slice(0, 40);
+  if (coins.length) {
+    try {
+      const pairs = coins.map((s) => s.slice(8));
+      const r = await fetch(`https://data-api.binance.vision/api/v3/ticker/price?symbols=${encodeURIComponent(JSON.stringify(pairs))}`);
+      if (r.ok) for (const t of await r.json()) out[`BINANCE:${t.symbol}`] = Number(t.price);
+    } catch {}
+  }
+  await Promise.all(others.map(async (s) => {
+    for (const host of YAHOO_HOSTS) {
+      try {
+        const r = await fetch(`${host}/v8/finance/chart/${encodeURIComponent(s)}?interval=1d&range=1d`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+        if (!r.ok) continue;
+        const px = (await r.json())?.chart?.result?.[0]?.meta?.regularMarketPrice;
+        if (Number.isFinite(px)) { out[s] = px; return; }
+      } catch {}
+    }
+  }));
+  return out;
 }

@@ -5,11 +5,14 @@
 // - 圖上會畫一條橘色虛線＋鈴鐺標籤（只畫目前代號的）。
 // - 觸發後從清單移除，記在「最近觸發」（最多 20 筆）。
 // - 清單存在使用者設定的 prefs（alerts、alertLog），登入後電腦、手機同步。
-// - 只有網頁開著（分頁可以在背景）的時候才會檢查；價格來自即時報價（加密貨幣 Binance、股票 Worker）。
+// - 網頁開著（分頁可以在背景）時由網頁檢查；價格來自即時報價（加密貨幣 Binance、股票 Worker）。
+// - 網頁關掉後：清單也上傳到自己的 Cloudflare Worker（worker/stock-live.js 後半段），由它每分鐘檢查、傳 Telegram。
+//   Worker 沒設定 KV 時（回 501）這部分自動停用，只剩網頁內的檢查。
 
 import { registerRendererLayer } from '@luxalgo/vela/plugin';
 import * as prefs from './prefs.js';
 import { openPopover, isOpen, closePopover } from './popover.js';
+import { STOCK_LIVE_URL } from './live-config.js';
 
 const COLOR = '#ff9800';
 const LOG_MAX = 20;
@@ -26,12 +29,12 @@ const lastPrice = new Map(); // symbol → 最新價
 let visible = [];
 
 function changed(save = true) {
-  if (save) prefs.set('alerts', alerts);
+  if (save) { prefs.set('alerts', alerts); pushSoon(); }
   const cur = deps?.currentSymbol();
   visible = alerts.filter((a) => a.symbol === cur);
   deps?.repaint();
   deps?.refresh();
-  if (isOpen('alerts')) { closePopover(); openMenu(); }
+  if (isOpen('alerts')) { closePopover(); openMenu(false); }
 }
 
 export const count = () => alerts.length;
@@ -166,11 +169,100 @@ export function onPrice(symbol, price) {
   changed();
 }
 
+// ---------------------------------------------------------------- 雲端（Worker）：網頁關掉也通知
+// remote.state：'unknown'（還沒問過）| 'on'（Worker 有開警示功能）| 'off'（沒設定或連不上）
+const remote = { state: STOCK_LIVE_URL ? 'unknown' : 'off', telegram: false, bot: null, busy: false };
+
+/** 這個使用者的警示金鑰（存在 prefs，登入後各裝置共用同一把，Worker 才認得是同一個人） */
+function alertKey() {
+  let k = prefs.get('alertKey', null);
+  if (!k) {
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    k = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    prefs.set('alertKey', k);
+  }
+  return k;
+}
+
+async function api(method, path, body) {
+  const r = await fetch(`${STOCK_LIVE_URL}${path}`, {
+    method,
+    headers: { 'X-Alert-Key': alertKey(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  });
+  if (r.status === 501 || r.status === 404) { remote.state = 'off'; throw new Error('Worker 還沒設定警示推播'); }
+  if (!r.ok) throw new Error(`Worker HTTP ${r.status}`);
+  const res = await r.json();
+  // 舊版 Worker（還沒貼上警示那段）對任何路徑都回使用說明：當作沒有推播
+  if (method === 'GET' && !Array.isArray(res?.alerts)) { remote.state = 'off'; throw new Error('Worker 還沒更新成有警示推播的版本'); }
+  remote.state = 'on';
+  return res;
+}
+
+/** Worker 那邊已經觸發的警示：從這裡的清單拿掉、記進最近觸發 */
+function applyFired(res) {
+  const fired = new Set(res?.fired ?? []);
+  if (Array.isArray(res?.log)) {
+    const have = new Set(log.map((a) => `${a.id}`));
+    const add = res.log.filter((a) => !have.has(`${a.id}`));
+    if (add.length) { log = [...add, ...log].sort((a, b) => b.firedAt - a.firedAt).slice(0, LOG_MAX); prefs.set('alertLog', log); }
+  }
+  if (alerts.some((a) => fired.has(a.id))) {
+    alerts = alerts.filter((a) => !fired.has(a.id));
+    prefs.set('alerts', alerts);
+    changed(false);
+  }
+}
+
+let pushTimer = null;
+function pushSoon() {
+  if (remote.state === 'off') return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    try {
+      const res = await api('PUT', '/alerts', { alerts: alerts.map((a) => ({ ...a, label: deps?.label(a.symbol) ?? a.symbol })) });
+      applyFired(res);
+    } catch {}
+  }, 1500);
+}
+
+async function pull() {
+  if (remote.state === 'off' && remote.checked) return;
+  remote.checked = true;
+  try {
+    const res = await api('GET', '/alerts');
+    remote.telegram = !!res.telegram;
+    remote.bot = res.bot;
+    applyFired(res);
+    // 這台的清單跟 Worker 不一樣（例如之前離線新增的）：上傳一次
+    if (JSON.stringify(res.alerts?.map((a) => a.id).sort()) !== JSON.stringify(alerts.map((a) => a.id).sort())) pushSoon();
+  } catch {
+    if (remote.state === 'unknown') remote.state = 'off'; // 連不上 Worker：這次先當作沒有推播
+  }
+  if (isOpen('alerts')) { closePopover(); openMenu(false); }
+}
+
+async function linkTelegram() {
+  // 先開視窗再拿網址：等 fetch 回來才 window.open 的話，Safari 會當成彈出式廣告擋掉
+  const w = window.open('about:blank', '_blank');
+  try {
+    const { url } = await api('POST', '/alerts/link');
+    if (w) w.location.href = url; else location.href = url;
+    deps.toast('在 Telegram 按「開始」就完成連結，回到這裡會自動更新');
+  } catch (e) {
+    w?.close();
+    deps.toast(`連結 Telegram 失敗：${e.message}`, 'error');
+  }
+}
+
 // ---------------------------------------------------------------- 鈴鐺選單
 const svg = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const X_ICON = svg('<path d="M6 6l12 12M18 6 6 18"/>');
 
-export function openMenu() {
+/** refresh：打開時順便問一次 Worker（重畫選單時不要，不然會一直重問） */
+export function openMenu(refresh = true) {
+  if (refresh && remote.state !== 'off') setTimeout(pull, 0);
   const anchor = document.querySelector('[data-action-id="mc.alerts"]');
   openPopover('alerts', anchor, (el) => {
     const sym = deps.currentSymbol();
@@ -216,7 +308,7 @@ export function openMenu() {
     if (!alerts.length) {
       const empty = document.createElement('div');
       empty.className = 'mc-pop-note';
-      empty.textContent = '還沒有警示。也可以在圖上按右鍵，在滑鼠所在的價位新增。網頁開著時才會檢查。';
+      empty.textContent = '還沒有警示。也可以在圖上按右鍵，在滑鼠所在的價位新增。';
       body.append(empty);
     }
     const sorted = [...alerts].sort((a, b) => (a.symbol === sym ? -1 : 0) - (b.symbol === sym ? -1 : 0) || a.created - b.created);
@@ -249,6 +341,7 @@ export function openMenu() {
       r.append(dot, txt, del);
       body.append(r);
     }
+    body.append(telegramSection());
     if (log.length) {
       const h = document.createElement('div');
       h.className = 'mc-pop-note';
@@ -268,6 +361,33 @@ export function openMenu() {
   });
 }
 
+function telegramSection() {
+  const box = document.createElement('div');
+  box.className = 'mc-pop-note';
+  box.style.cssText = 'border-top:1px solid #2a2e39;margin-top:6px;padding-top:10px;display:flex;flex-direction:column;gap:8px';
+  const line = document.createElement('div');
+  const btns = document.createElement('div');
+  btns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+  const b = (text, fn, ghost = true) => Object.assign(document.createElement('button'), { type: 'button', className: `mc-pop-btn${ghost ? ' mc-pop-ghost' : ''}`, textContent: text, onclick: fn });
+  if (remote.state !== 'on') {
+    line.textContent = remote.state === 'unknown' ? '檢查 Telegram 推播設定中…' : '網頁開著時才會檢查。要在網頁關掉後也收到通知，要先設定 Worker 的 Telegram 推播（見 README）。';
+    box.append(line);
+    return box;
+  }
+  if (remote.telegram) {
+    line.textContent = '✓ 已連結 Telegram：網頁關掉時，Worker 每分鐘檢查一次，碰到就傳訊息給你。';
+    btns.append(
+      b('傳測試訊息', async () => { try { await api('POST', '/alerts/test'); deps.toast('已傳出測試訊息，看一下 Telegram'); } catch (e) { deps.toast(`測試失敗：${e.message}`, 'error'); } }),
+      b('取消連結', async () => { try { await api('POST', '/alerts/unlink'); remote.telegram = false; closePopover(); openMenu(false); } catch (e) { deps.toast(e.message, 'error'); } }),
+    );
+  } else {
+    line.textContent = '網頁關掉後也想收到通知？連結 Telegram，由雲端每分鐘幫你檢查。';
+    btns.append(b('連結 Telegram', linkTelegram, false));
+  }
+  box.append(line, btns);
+  return box;
+}
+
 /**
  * currentSymbol()：目前圖上代號（symbols.json 的 symbol）
  * label(sym)、fmt(price, sym)：顯示用
@@ -278,6 +398,9 @@ export function openMenu() {
 export function setupAlerts(d) {
   deps = d;
   changed(false);
+  pull();
+  // 回到這個分頁（例如剛在 Telegram 按完開始）：再問一次 Worker
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
 }
 
 /** 換代號時呼叫：圖上只畫目前代號的線 */
