@@ -33,6 +33,7 @@ export const SOURCES = {
   vol: { name: '成交量', group: '成交量', unit: 'vol', def: { op: 'gt', right: { src: 'vma', p: { n: 20 } }, pct: 50 } },
   vma: { name: '均量', group: '成交量', unit: 'vol', params: [['n', 20, '日']], label: (p) => `${p.n} 日均量`, def: { op: 'lt', right: { src: 'vol' } } },
   fng: { name: '恐慌貪婪指數', group: '市場情緒', unit: 'osc', needs: 'fng', def: { op: 'lt', right: { src: 'value', v: 20 } }, sellDef: { op: 'gt', right: { src: 'value', v: 80 } } },
+  sth: { name: '短期持有者成本（BTC 鏈上）', group: '鏈上資料（只有 BTC）', unit: 'price', needs: 'sth', label: () => '短期持有者成本', def: { op: 'lt', right: { src: 'close' } }, sellDef: { op: 'gt', right: { src: 'close' } } },
   pnl: { name: '持倉報酬', group: '持倉', unit: '%', side: 'sell', def: { op: 'gt', right: { src: 'value', v: 15 } } },
   dd: { name: '從最高點回落', group: '持倉', unit: '%', side: 'sell', def: { op: 'gt', right: { src: 'value', v: 10 } } },
   held: { name: '持有天數', group: '持倉', unit: 'bars', side: 'sell', def: { op: 'gte', right: { src: 'value', v: 90 } } },
@@ -251,6 +252,7 @@ export function seriesOf(ctx, side) {
       break;
     }
     case 'fng': out = ctx.extra?.fng ?? new Array(bars.length).fill(null); break;
+    case 'sth': out = ctx.extra?.sth ?? new Array(bars.length).fill(null); break;
     default: out = new Array(bars.length).fill(null);
   }
   cache.set(key, out);
@@ -359,7 +361,7 @@ export function costDefaults(sym) {
  *   fee（%）, minFee, tax（賣出 %）, lot（1 = 整數股；0 = 可買小數）,
  *   fillAt: 'nextOpen' | 'close', from?, to?（毫秒）
  * }
- * extra：{ fng?: number[] }（跟 bars 對齊）
+ * extra：{ fng?: number[], sth?: number[] }（跟 bars 對齊）
  */
 export function runBacktest(bars, cfg, extra = {}) {
   const ctx = { bars, cache: new Map(), extra };
@@ -586,5 +588,12 @@ export const TEMPLATES = [
     sizePct: 20, maxEntries: 5,
     buy: { mode: 'all', conds: [C({ src: 'fng' }, 'lt', v(20))] },
     sell: { mode: 'any', conds: [C({ src: 'fng' }, 'gt', v(80))] },
+  },
+  {
+    id: 'sth', name: '站上短期持有者成本（BTC）',
+    desc: '收盤價高於短期持有者成本（最近約 5 個月內買進的人的平均成本）就買進，跌破就賣出。只有 BTC 有這個資料。',
+    needs: 'sth',
+    buy: { mode: 'all', conds: [C({ src: 'close' }, 'gt', { src: 'sth' })] },
+    sell: { mode: 'any', conds: [C({ src: 'close' }, 'lt', { src: 'sth' })] },
   },
 ];

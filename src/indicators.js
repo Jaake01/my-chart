@@ -221,6 +221,14 @@ function costValues(bars, rows, key) {
   return out;
 }
 
+/** 給策略回測用：跟 bars 對齊的 BTC 持有者成本（key：realized／sth／lth；不是 BTC 回傳 null） */
+export const costApplies = (vsym) => /BTC/i.test(String(vsym ?? ''));
+export async function costSeries(bars, vsym, key) {
+  if (!costApplies(vsym)) return null;
+  const rows = await loadCost();
+  return rows ? costValues(bars, rows, key) : null;
+}
+
 registerNativeIndicator({
   type: COST_TYPE,
   title: 'BTC 持有者成本（整體／短期／長期）',

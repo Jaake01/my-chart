@@ -12,6 +12,7 @@
 import { registerNativeIndicator, registerSidePanel, registerIcon } from '@luxalgo/vela/plugin';
 import { SOURCES, OPS, isCross, paramsOf, labelOf, defaultCondition, defaultRight, runBacktest, costDefaults, TEMPLATES } from './engine.js';
 import { fngSeries, fngApplies } from '../fng.js';
+import { costSeries, costApplies } from '../indicators.js';
 import * as prefs from '../prefs.js';
 
 export const BACKTEST_TYPE = 'my.backtest';
@@ -64,7 +65,9 @@ function effectiveCost(vsym) {
     tax: cfg.tax ?? d.tax,
   };
 }
-const needsFng = () => [...cfg.buy.conds, ...cfg.sell.conds].some((c) => c.left.src === 'fng' || c.right.src === 'fng');
+const uses = (src) => [...cfg.buy.conds, ...cfg.sell.conds].some((c) => c.enabled !== false && (c.left.src === src || c.right.src === src));
+const needsFng = () => uses('fng');
+const needsSth = () => uses('sth');
 const dateMs = (s, end) => {
   if (!s) return null;
   const t = Date.parse(`${s}T00:00:00Z`);
@@ -85,6 +88,8 @@ registerNativeIndicator({
     let paused = false;
     let fng = null;
     let fngFor = null;
+    let sth = null;
+    let sthFor = null;
     const self = {
       rerun: () => run(),
     };
@@ -98,13 +103,19 @@ registerNativeIndicator({
         fng = null;
         fngSeries(bars, ctx.symbol).then((v) => { fng = v; if (ctx) run(); }).catch(() => {});
       }
+      // 短期持有者成本（鏈上資料，只有 BTC）也是第一次用到才抓
+      if (needsSth() && sthFor !== ctx.symbol + bars.length) {
+        sthFor = ctx.symbol + bars.length;
+        sth = null;
+        costSeries(bars, ctx.symbol, 'sth').then((v) => { sth = v; if (ctx) run(); }).catch(() => {});
+      }
       const cost = effectiveCost(ctx.symbol);
       const result = runBacktest(bars, {
         ...cfg,
         ...cost,
         from: dateMs(cfg.from, false),
         to: dateMs(cfg.to, true),
-      }, { fng: fng ?? undefined });
+      }, { fng: fng ?? undefined, sth: sth ?? undefined });
       const trades = result.fills.map((f) => ({
         time: f.time,
         price: f.price,
@@ -115,7 +126,7 @@ registerNativeIndicator({
         tradeId: f.tradeId,
       }));
       ctx.emit({ series: [], trades });
-      latest = { symbol: ctx.symbol, timeframe: ctx.timeframe, bars, result, cost, fngMissing: needsFng() && !fngApplies(ctx.symbol), fngLoading: needsFng() && fngApplies(ctx.symbol) && !fng };
+      latest = { symbol: ctx.symbol, timeframe: ctx.timeframe, bars, result, cost, fngMissing: needsFng() && !fngApplies(ctx.symbol), fngLoading: needsFng() && fngApplies(ctx.symbol) && !fng, sthMissing: needsSth() && !costApplies(ctx.symbol), sthLoading: needsSth() && costApplies(ctx.symbol) && !sth };
       for (const f of listeners) f(latest);
     };
     return {
@@ -504,6 +515,8 @@ export function setupBacktest({ symbolInfo, chart }) {
         if (!r || !has) { sec.append(el('div', { class: 'mc-bt-empty' }, '按「開始回測」，或改任何設定就會開始算。')); return; }
         if (r.fngMissing) sec.append(el('div', { class: 'mc-bt-warn' }, '這個代號沒有恐慌貪婪指數資料（只有加密貨幣、標普500、0050／加權指數有），用到它的條件不會成立。'));
         if (r.fngLoading) sec.append(el('div', { class: 'mc-bt-note' }, '恐慌貪婪指數載入中…'));
+        if (r.sthMissing) sec.append(el('div', { class: 'mc-bt-warn' }, '短期持有者成本是 BTC 的鏈上資料，其他代號沒有，用到它的條件不會成立。'));
+        if (r.sthLoading) sec.append(el('div', { class: 'mc-bt-note' }, '短期持有者成本載入中…'));
         const s = r.result.stats;
         if (!s) { sec.append(el('div', { class: 'mc-bt-empty' }, '回測期間內的 K 棒太少。')); return; }
         const cur = r.cost.currency;
