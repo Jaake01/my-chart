@@ -1,24 +1,11 @@
-"""記錄 BTC 永續合約的未平倉量（OI）和強制平倉（清算），存在自己的 repo 裡，之後做清算熱力圖、回測用。
+"""記錄 OKX BTC 永續合約的強制平倉（清算）和 5 分鐘未平倉量（OI）。OKX 只保留最近一小段，所以要自己存下來。
 
 用法：
-    python scripts/update_futures.py oi         # 幣安未平倉量（每天跑一次就夠；第一次會從 2020 年補齊）
     python scripts/update_futures.py liq        # OKX 清算紀錄（要每小時跑：OKX 只保留最近一小段）
     python scripts/update_futures.py oi5m       # OKX 5 分鐘未平倉量（每小時跑，網頁的清算地圖用）
-    python scripts/update_futures.py oi --dry-run
+    python scripts/update_futures.py liq --dry-run
 
-一、幣安 BTCUSDT 永續合約未平倉量 → data/futures/binance_BTCUSDT_oi/<YYYY-MM>.json
-  來源：data.binance.vision 的每日 metrics 檔（幣安官方公開資料，5 分鐘一筆，2020-09 起）。
-  幣安的即時 API（fapi.binance.com）在美國擋 IP，GitHub Actions 連不到，所以用這份每日檔，會晚一天。
-  存成每小時一筆（整點那一筆）：
-    t        UTC 毫秒
-    oi       未平倉量（BTC）
-    oi_usd   未平倉量（美元）
-    top_acct 大戶多空比（帳戶數）
-    top_pos  大戶多空比（持倉量）
-    ls_acct  全體多空比（帳戶數）
-    taker    主動買賣量比（買 / 賣）
-
-二、OKX BTC-USDT 永續合約清算 → data/futures/okx_BTCUSDT_liq/<YYYY-MM>.json
+一、OKX BTC-USDT 永續合約清算 → data/futures/okx_BTCUSDT_liq/<YYYY-MM>.json
   來源：OKX 公開 API /api/v5/public/liquidation-orders（免金鑰）。只能拿到最近一段時間的紀錄，
   所以要每小時抓一次自己存下來。幣安、Bybit 的清算資料在美國都擋 IP，所以先用 OKX。
   存成每小時一筆：
@@ -26,31 +13,27 @@
     long_n / long_btc / long_usd     多單被清算的筆數、BTC 數量、美元金額
     short_n / short_btc / short_usd  空單被清算的筆數、BTC 數量、美元金額
 
+二、OKX BTC-USDT 永續合約 5 分鐘未平倉量 → data/futures/okx_BTCUSDT_oi5m/<YYYY-MM>.json（網頁的清算地圖用）
+    t、oi（BTC）、oi_usd（美元）
+
 兩者都是每月一個檔，只改到最近的檔案，git 紀錄不會越來越肥。失敗就保留舊檔，exit code = 1。
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import json
 import sys
 import time
 import urllib.error
 import urllib.request
-import zipfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FUT_DIR = ROOT / "data" / "futures"
 UA = {"User-Agent": "my-chart-updater"}
 HOUR_MS = 3_600_000
-
-
-def utc_ms(dt: datetime) -> int:
-    return int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
 def month_key(ms: int) -> str:
@@ -115,76 +98,6 @@ def save_rows(folder: Path, rows: dict[int, dict], meta: dict, months: set[str])
 
 def fmt(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-
-
-# ---------------------------------------------------------------- 幣安未平倉量
-
-OI_DIR = FUT_DIR / "binance_BTCUSDT_oi"
-OI_URL = "https://data.binance.vision/data/futures/um/daily/metrics/BTCUSDT/BTCUSDT-metrics-{d}.zip"
-OI_START = date(2020, 9, 1)  # 幣安 metrics 檔大約從 2020-09 開始有
-
-
-def num(x: str, nd: int) -> float | None:
-    try:
-        return round(float(x), nd)
-    except (TypeError, ValueError):
-        return None
-
-
-def oi_day(d: date) -> list[dict] | None:
-    raw = get(OI_URL.format(d=d.isoformat()))
-    if raw is None:
-        return None
-    z = zipfile.ZipFile(io.BytesIO(raw))
-    text = z.read(z.namelist()[0]).decode("utf-8")
-    out = []
-    for r in csv.DictReader(io.StringIO(text)):
-        try:
-            dt = datetime.strptime(r["create_time"], "%Y-%m-%d %H:%M:%S")
-        except (KeyError, ValueError):
-            continue
-        if dt.minute != 0:  # 只留整點
-            continue
-        out.append({
-            "t": utc_ms(dt),
-            "oi": num(r.get("sum_open_interest"), 3),
-            "oi_usd": num(r.get("sum_open_interest_value"), 0),
-            "top_acct": num(r.get("count_toptrader_long_short_ratio"), 4),
-            "top_pos": num(r.get("sum_toptrader_long_short_ratio"), 4),
-            "ls_acct": num(r.get("count_long_short_ratio"), 4),
-            "taker": num(r.get("sum_taker_long_short_vol_ratio"), 4),
-        })
-    return out
-
-
-def update_oi(dry_run: bool) -> None:
-    rows = load_rows(OI_DIR)
-    today = datetime.now(timezone.utc).date()
-    # 從最後一天重抓（那天可能不完整）；沒有資料就從頭
-    start = datetime.fromtimestamp(max(rows) / 1000, tz=timezone.utc).date() if rows else OI_START
-    months: set[str] = set()
-    got = missing = 0
-    d = start
-    while d < today:
-        day_rows = oi_day(d)
-        if day_rows is None:
-            missing += 1
-        else:
-            got += 1
-            for r in day_rows:
-                rows[r["t"]] = r
-                months.add(month_key(r["t"]))
-        d += timedelta(days=1)
-        time.sleep(0.05)
-    if not rows:
-        raise RuntimeError("抓回 0 筆")
-    # 最近兩天以內的檔案還沒產生是正常的；更早缺太多天就當作失敗
-    if got == 0 and (today - start).days > 3:
-        raise RuntimeError(f"{start} 之後的每日檔都抓不到")
-    n = 0 if dry_run else save_rows(OI_DIR, rows, {"source": "https://data.binance.vision（BTCUSDT 永續 metrics）", "unit": "oi=BTC, oi_usd=USD，每小時整點"}, months)
-    last = rows[max(rows)]
-    print(f"[OK]   幣安 BTC 未平倉量：{len(rows)} 小時，{fmt(min(rows))} ~ {fmt(last['t'])}，"
-          f"最新 {last['oi']:,} BTC（${last['oi_usd']:,.0f}），本次抓 {got} 天、{missing} 天還沒有檔案，改了 {n} 個檔")
 
 
 # ---------------------------------------------------------------- OKX 清算
@@ -289,11 +202,11 @@ def update_oi5m(dry_run: bool) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="記錄 BTC 合約未平倉量／清算")
-    ap.add_argument("what", choices=["oi", "liq", "oi5m"])
+    ap.add_argument("what", choices=["liq", "oi5m"])
     ap.add_argument("--dry-run", action="store_true", help="只抓資料、不寫檔")
     args = ap.parse_args()
     try:
-        {"oi": update_oi, "liq": update_liq, "oi5m": update_oi5m}[args.what](args.dry_run)
+        {"liq": update_liq, "oi5m": update_oi5m}[args.what](args.dry_run)
     except Exception as e:
         print(f"[FAIL] {args.what}: {type(e).__name__}: {e}")
         return 1
