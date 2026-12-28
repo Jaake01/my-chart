@@ -63,7 +63,7 @@ npm run dev
 - **匯出／匯入 JSON**：所有代號的畫線＋設定，當作手動備份。
 - **即時更新（混合模式）**：歷史 K 棒用 `data/*.json`，打開時再向即時來源補上最近幾根，之後持續更新最新一根（日／週／月 K 都有），右側清單的價格和漲跌% 也會跟著跳。
   - 加密貨幣：Binance 公開行情（有開 CORS，瀏覽器直接連），WebSocket 每 1～2 秒推送（`src/binanceLive.js`）。
-  - 股票：每 15 秒問一次自己的 Cloudflare Worker，由它代抓 Yahoo Finance（`src/stockLive.js`、`worker/stock-live.js`）。要先部署 Worker，見下方「股票即時」；沒設定就維持每天更新兩次的靜態資料。Yahoo 的報價可能有延遲，以 Yahoo 網站上顯示的為準。
+  - 股票：每 15 秒問一次自己的 Cloudflare Worker，由它代抓 Yahoo Finance（`src/stockLive.js`、`worker/stock-live.js`）。要先部署 Worker，見下方「股票即時」；沒設定就只用排程更新的靜態資料。Yahoo 的報價可能有延遲，以 Yahoo 網站上顯示的為準。
 
 ## Firebase 設定（第一次）
 
@@ -95,12 +95,11 @@ npm run dev
   - `calc` 是自己算的：動能（收盤價相對 125 日均線）、強度（在 52 週高低之間的位置）、RSI(14)、波動（美股用 VIX 相對 50 日均線；台股用 20 日實現波動率相對 50 日均線，越高越恐懼），台股再加全市場融資金額 20 日變化率（融資資料 2025 起才有，之前不算這項）。每項用過去 252 個交易日換成 z 分數、再用 logistic 壓到 0–100，最後平均。美股版本跟 CNN 歷史比，相關係數約 0.80、平均差約 10 分
   - 本機更新：`python scripts/update_sentiment.py`（`--dry-run` 只抓、只算不寫檔）；要先有最新的 K 線和融資資料，排程裡排在它們後面
 
-- 合約資料（清算地圖、回測用）：
-  - `data/futures/binance_BTCUSDT_oi/<YYYY-MM>.json`：幣安 BTCUSDT 永續合約的未平倉量，每小時一筆，2020-09 起。欄位 `t, oi`（BTC）`, oi_usd, top_acct, top_pos, ls_acct`（大戶／全體多空比）`, taker`（主動買賣比）。來源是幣安官方每日公開檔 data.binance.vision，所以會晚一天。
+- 合約資料（OKX；清算地圖和之後回測用）：
   - `data/futures/okx_BTCUSDT_liq/<YYYY-MM>.json`：OKX BTC-USDT 永續合約的強制平倉（清算），每小時一筆：`long_*` 是多單被清算、`short_*` 是空單被清算，各有筆數 `_n`、BTC 數量 `_btc`、美元金額 `_usd`。OKX 只保留大約 24 小時，所以從開始記錄那天起才有資料，由 `.github/workflows/record-liquidations.yml` 每小時抓一次。
-  - 幣安和 Bybit 的即時合約 API 會擋美國 IP（GitHub Actions 在美國），所以未平倉量用幣安的每日公開檔，清算用 OKX。
+  - 幣安和 Bybit 的即時合約 API 會擋美國 IP（GitHub Actions 在美國），所以清算用 OKX。幣安歷史未平倉量網頁用不到，不另外存；需要時可以從 data.binance.vision 的每日 metrics 檔重新下載（2020-09 起）。
   - `data/futures/okx_BTCUSDT_oi5m/<YYYY-MM>.json`：OKX BTC-USDT 永續合約每 5 分鐘的未平倉量 `t, oi`（BTC）`, oi_usd`，清算地圖用。OKX 只保留約 5 天，跟清算一起每小時記錄。
-  - 本機更新：`python scripts/update_futures.py oi`、`liq`、`oi5m`
+  - 本機更新：`python scripts/update_futures.py liq`、`oi5m`
 
 ### 新增代號
 
@@ -131,7 +130,7 @@ python scripts/update_data.py
 
 ### 自動更新與部署（GitHub Actions）
 
-`.github/workflows/update-and-deploy.yml` 每天跑兩次：台灣時間 14:30（台股收盤後）、06:30（美股收盤後）。流程：抓資料（K 線＋鏈上資料）→ commit → build 網頁 → 部署到 GitHub Pages，全部在同一個 workflow 裡。程式合併到 `main` 時也會自動跑一次，讓新版網頁馬上上線。
+`.github/workflows/update-and-deploy.yml` 平日排 7 次、週末排 2 次（台股收盤後、美股收盤後各幾次，加上開盤前和晚上；GitHub 排程常延遲或跳過，所以多排幾次，資料沒變就不 commit）。流程：抓資料（K 線＋鏈上資料）→ commit → build 網頁 → 部署到 GitHub Pages，全部在同一個 workflow 裡。程式合併到 `main` 時也會自動跑一次，讓新版網頁馬上上線。
 
 **手動觸發**：GitHub repo 頁面 → Actions → 左邊選 `update-and-deploy` → 右邊 `Run workflow` → 選 `main` → `Run workflow`。
 
