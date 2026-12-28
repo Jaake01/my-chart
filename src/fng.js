@@ -106,6 +106,17 @@ function align(bars, rows, pick) {
   return out;
 }
 
+/** 給策略回測用：跟 bars 對齊的恐慌貪婪指數（沒有資料回傳 null） */
+export async function fngSeries(bars, vsym) {
+  const market = marketOf(vsym);
+  if (!market) return null;
+  const doc = await load();
+  if (!doc) return null;
+  if (market === 'crypto') return align(bars, doc.crypto?.rows ?? [], (r) => r.v);
+  if (market === 'us') return align(bars, doc.us?.rows ?? [], (r) => r.cnn ?? r.calc);
+  return align(bars, doc.tw?.rows ?? [], (r) => r.calc);
+}
+
 registerNativeIndicator({
   type: FNG_TYPE,
   title: '恐慌貪婪指數（BTC／標普500／台股）',

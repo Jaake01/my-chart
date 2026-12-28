@@ -74,6 +74,21 @@ const frvpWidths = () => ({
   },
 });
 
+// 策略回測的買賣點（src/backtest/panel.js）：Vela 的原生指標輸出沒有把 trades（買賣箭頭）傳下去，
+// 只有 Pine 引擎能用。建置時在原生指標轉成畫面資料的地方補上 trades，畫法和 Pine 策略的一樣。
+// 升級 Vela 後對不上會直接建置失敗。
+const NATIVE_TRADES_FROM = '...out.tables ? { tables: out.tables } : {},\n      inputs: d.inputsSchema(),';
+const NATIVE_TRADES_TO = '...out.tables ? { tables: out.tables } : {},\n      ...out.trades ? { trades: out.trades } : {},\n      inputs: d.inputsSchema(),';
+const nativeTrades = () => ({
+  name: 'vela-native-trades',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@luxalgo[\\/]vela[\\/]dist[\\/]chunk-[^\\/]+\.js(\?|$)/.test(id) || !code.includes('inputs: d.inputsSchema(),')) return null;
+    if (code.split(NATIVE_TRADES_FROM).length !== 2) throw new Error('vela-native-trades：Vela 的原生指標程式改了，請更新 vite.config.js');
+    return { code: code.replace(NATIVE_TRADES_FROM, NATIVE_TRADES_TO), map: null };
+  },
+});
+
 // 美股盤前／盤後／夜盤時，價格軸上的「最新價」標籤和虛線改用那個時段的最新價（src/extCandle.js 提供）。
 // Vela 這兩處（標籤佔的位置、畫標籤與虛線）都直接用最後一根 K 棒的收盤價，沒有設定可以換，所以建置時改：
 // globalThis.__mcLastPrice(scene) 回傳一根「假的最後一根」（只換開盤＝正規收盤、收盤＝延長時段價）就用它，沒有就照原本。
@@ -139,7 +154,7 @@ const hideVenue = () => ({
 
 export default defineConfig({
   base: './', // GitHub Pages 的網址是 /my-chart/，用相對路徑就不用寫死 repo 名稱
-  plugins: [monthTicks(), frvpWidths(), extLastPrice(), hideVenue(), copyData()],
+  plugins: [monthTicks(), frvpWidths(), extLastPrice(), hideVenue(), nativeTrades(), copyData()],
   optimizeDeps: { exclude: ['@luxalgo/vela'] }, // 開發模式也要經過 monthTicks（預先打包的套件不會走 transform）
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },

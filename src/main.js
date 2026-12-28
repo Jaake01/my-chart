@@ -27,6 +27,7 @@ import { setupLoginWarn } from './loginWarn.js';
 import { openPopover, row, sep, confirmDialog } from './popover.js';
 import * as alerts from './alerts.js';
 import { setupReplay } from './replay.js';
+import { setupBacktest } from './backtest/panel.js';
 import { setupTitle } from './title.js';
 
 registerLocale(zhHant);
@@ -320,6 +321,12 @@ registerWidgetAttachment({
     if (window.innerWidth >= 900) setTimeout(() => ctx.togglePanel(WATCHLIST_PANEL, true), 0);
     return () => {};
   },
+});
+
+// 策略回測（右側面板）：側邊面板要在建立圖表前註冊
+setupBacktest({
+  symbolInfo: (vsym) => byTicker.get(tickerOf(vsym)) ?? null,
+  chart: () => ws.chart,
 });
 
 // ---------------------------------------------------------------- 圖表
