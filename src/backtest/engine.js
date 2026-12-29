@@ -33,7 +33,8 @@ export const SOURCES = {
   vol: { name: '成交量', group: '成交量', unit: 'vol', def: { op: 'gt', right: { src: 'vma', p: { n: 20 } }, pct: 50 } },
   vma: { name: '均量', group: '成交量', unit: 'vol', params: [['n', 20, '日']], label: (p) => `${p.n} 日均量`, def: { op: 'lt', right: { src: 'vol' } } },
   fng: { name: '恐慌貪婪指數', group: '市場情緒', unit: 'osc', needs: 'fng', def: { op: 'lt', right: { src: 'value', v: 20 } }, sellDef: { op: 'gt', right: { src: 'value', v: 80 } } },
-  sth: { name: '短期持有者成本（BTC 鏈上）', group: '鏈上資料（只有 BTC）', unit: 'price', needs: 'sth', label: () => '短期持有者成本', def: { op: 'lt', right: { src: 'close' } }, sellDef: { op: 'gt', right: { src: 'close' } } },
+  sth: { name: '短期持有者成本（BTC 鏈上）', group: 'BTC 專用', unit: 'price', needs: 'sth', label: () => '短期持有者成本', def: { op: 'lt', right: { src: 'close' } }, sellDef: { op: 'gt', right: { src: 'close' } } },
+  cycle: { name: '4 年週期冬天（BTC 減半）', group: 'BTC 專用', unit: 'flag', params: [['s', 18, '個月起'], ['g', 11, '個月']], label: (p) => `週期冬天（減半後 ${p.s}～${p.s + p.g} 個月）`, def: { op: 'lt', right: { src: 'value', v: 1 } }, sellDef: { op: 'gte', right: { src: 'value', v: 1 } } },
   pnl: { name: '持倉報酬', group: '持倉', unit: '%', side: 'sell', def: { op: 'gt', right: { src: 'value', v: 15 } } },
   dd: { name: '從最高點回落', group: '持倉', unit: '%', side: 'sell', def: { op: 'gt', right: { src: 'value', v: 10 } } },
   held: { name: '持有天數', group: '持倉', unit: 'bars', side: 'sell', def: { op: 'gte', right: { src: 'value', v: 90 } } },
@@ -252,11 +253,20 @@ export function seriesOf(ctx, side) {
       break;
     }
     case 'fng': out = ctx.extra?.fng ?? new Array(bars.length).fill(null); break;
+    case 'cycle': out = bars.map((b) => (inCycleWinter(b.time, p.s, p.g) ? 1 : 0)); break;
     case 'sth': out = ctx.extra?.sth ?? new Array(bars.length).fill(null); break;
     default: out = new Array(bars.length).fill(null);
   }
   cache.set(key, out);
   return out;
+}
+
+// BTC 減半日（UTC）。2028 年是估計值（約每 21 萬個區塊一次），之後確定了再改。
+const HALVINGS = ['2012-11-28', '2016-07-09', '2020-05-11', '2024-04-20', '2028-04-15'].map((d) => Date.parse(`${d}T00:00:00Z`));
+const addMonths = (t, m) => { const d = new Date(t); d.setUTCMonth(d.getUTCMonth() + m); return d.getTime(); };
+/** 週期冬天：每次減半後第 s 個月起、持續 g 個月（回測分析得出 18、11：過去高點多在減半後 12～18 個月，低點在 26～32 個月） */
+function inCycleWinter(t, s, g) {
+  return HALVINGS.some((h) => t >= addMonths(h, s) && t < addMonths(h, s + g));
 }
 
 // ---------------------------------------------------------------- 判斷條件
@@ -595,5 +605,12 @@ export const TEMPLATES = [
     needs: 'sth',
     buy: { mode: 'all', conds: [C({ src: 'close' }, 'gt', { src: 'sth' })] },
     sell: { mode: 'any', conds: [C({ src: 'close' }, 'lt', { src: 'sth' })] },
+  },
+  {
+    id: 'cycle_sth', name: '4 年週期＋短期持有者成本（BTC）',
+    desc: '減半後 18 個月起的 11 個月是「週期冬天」，這段時間不持有；其他時間收盤價高於短期持有者成本就買，跌破就賣。只有 BTC 有這個資料。',
+    needs: 'sth',
+    buy: { mode: 'all', conds: [C({ src: 'close' }, 'gt', { src: 'sth' }), C({ src: 'cycle', p: { s: 18, g: 11 } }, 'lt', v(1))] },
+    sell: { mode: 'any', conds: [C({ src: 'close' }, 'lt', { src: 'sth' }), C({ src: 'cycle', p: { s: 18, g: 11 } }, 'gte', v(1))] },
   },
 ];
